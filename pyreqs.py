@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import csv
+import os
 import re
 import sqlite3
 import sys
@@ -8,6 +9,45 @@ import wx.grid as gridlib
 
 
 STATUS_CHOICES = ["Draft", "In Review", "Active", "Deferred", "Deleted"]
+
+# Illustrative requirements derived from topics in IEEE 802.1Q-2022.
+# These are paraphrases for demo purposes, not normative standard text.
+IEEE8021Q_SAMPLE_REQUIREMENTS = [
+    ("REQ-001", "Bridge shall support VLAN-aware forwarding", "IEEE 802.1Q-2022, Clause 6", "Active", "Derived sample; not verbatim IEEE text."),
+    ("REQ-002", "Tagged frames shall carry a 4-byte VLAN tag", "IEEE 802.1Q-2022, Clause 9", "Active", "Tag is inserted between source MAC address and EtherType."),
+    ("REQ-003", "TPID shall identify the VLAN tag format", "IEEE 802.1Q-2022, 9.4", "Active", "C-tag TPID 0x8100; S-tag TPID 0x88A8."),
+    ("REQ-004", "TCI shall encode PCP, DEI, and VID", "IEEE 802.1Q-2022, 9.6", "Active", "Three-bit PCP, one-bit DEI, twelve-bit VID."),
+    ("REQ-005", "VID values 0 and 4095 shall be reserved", "IEEE 802.1Q-2022, 9.6", "Active", "VID 0 supports priority-only tags; 4095 is reserved."),
+    ("REQ-006", "Ingress frames shall be classified into one VLAN", "IEEE 802.1Q-2022, VLAN classification", "Active", "Classification may use port or port-and-protocol rules."),
+    ("REQ-007", "Untagged ingress frames shall use the port PVID", "IEEE 802.1Q-2022, PVID", "Active", "PVID supplies the VLAN assignment for untagged frames."),
+    ("REQ-008", "Egress ports shall apply their VLAN membership", "IEEE 802.1Q-2022, egress rules", "In Review", "Frames are sent tagged or untagged per port configuration."),
+    ("REQ-009", "Untagged egress frames shall use the port PVID", "IEEE 802.1Q-2022, egress rules", "In Review", "Tag removal must preserve correct VLAN context."),
+    ("REQ-010", "FDB lookups shall use MAC address and VID", "IEEE 802.1Q-2022, filtering database", "Active", "VID is part of the lookup key to isolate VLANs."),
+    ("REQ-011", "Unknown unicast shall flood only within its VLAN", "IEEE 802.1Q-2022, forwarding", "Draft", "Flooding must not cross VLAN boundaries."),
+    ("REQ-012", "PCP shall map frames to priority levels", "IEEE 802.1Q-2022, PCP / 802.1p", "Active", "Three-bit class-of-service field."),
+    ("REQ-013", "DEI shall indicate drop eligibility under congestion", "IEEE 802.1Q-2022, DEI", "In Review", "Used with PCP for congestion handling."),
+    ("REQ-014", "Bridge shall support MVRP for VLAN registration", "IEEE 802.1Q-2022, MVRP", "Draft", "Dynamic declaration of VLAN membership on a link."),
+    ("REQ-015", "Bridge shall support loop-free topology with MSTP", "IEEE 802.1Q-2022, MSTP", "Deferred", "Multiple spanning-tree instances over a bridged network."),
+    ("REQ-016", "Provider ports shall support S-tag and C-tag stacking", "IEEE 802.1Q-2022, provider bridging", "Draft", "Outer service tag with inner customer tag."),
+]
+
+IEEE8021Q_SAMPLE_PARENT_LINKS = [
+    ("REQ-002", "REQ-001"),
+    ("REQ-003", "REQ-002"),
+    ("REQ-004", "REQ-002"),
+    ("REQ-005", "REQ-004"),
+    ("REQ-012", "REQ-004"),
+    ("REQ-013", "REQ-004"),
+    ("REQ-006", "REQ-001"),
+    ("REQ-007", "REQ-006"),
+    ("REQ-008", "REQ-001"),
+    ("REQ-009", "REQ-008"),
+    ("REQ-010", "REQ-001"),
+    ("REQ-011", "REQ-010"),
+    ("REQ-014", "REQ-001"),
+    ("REQ-015", "REQ-001"),
+    ("REQ-016", "REQ-001"),
+]
 
 
 class MultiLineTextDialog(wx.Dialog):
@@ -114,6 +154,7 @@ class RequirementsEditor(wx.Frame):
     REL_TABLE_NAME = "requirement_parents"
     BASE_COLUMNS = ["id", "req_code", "title", "reference", "status", "notes"]
     VIRTUAL_COLUMNS = ["parents", "children"]
+    TREE_SASH_WIDTH = 360
 
     def __init__(self, initial_db_path: str | None = None):
         super().__init__(None, title="Requirements SQLite Editor", size=(1160, 620))
@@ -130,6 +171,16 @@ class RequirementsEditor(wx.Frame):
         # Directed edges: set of (child_code, parent_code)
         self.parent_links: set[tuple[str, str]] = set()
         self.filtered_indices: list[int] = []
+
+        # Tree view state. A requirement can appear more than once when it has
+        # multiple parents, so both directions are tracked.
+        self.tree_item_to_data: dict[wx.TreeItemId, int] = {}
+        self.data_to_tree_items: dict[int, list[wx.TreeItemId]] = {}
+        self._suppress_tree_event: bool = False
+        self._syncing_selection: bool = False
+        self._tree_has_been_populated: bool = False
+        self.tree_visible: bool = True
+        self.tree_sash_pos: int = self.TREE_SASH_WIDTH
 
         self.db_columns: list[str] = list(self.BASE_COLUMNS)
         self.display_columns: list[str] = list(self.BASE_COLUMNS) + list(self.VIRTUAL_COLUMNS)
@@ -151,27 +202,7 @@ class RequirementsEditor(wx.Frame):
         panel = wx.Panel(self)
         main_sizer = wx.BoxSizer(wx.VERTICAL)
 
-        # Top Toolbar
-        top_bar = wx.BoxSizer(wx.HORIZONTAL)
-
-        self.btn_open = wx.Button(panel, label="Open / New DB...")
-        self.btn_open.Bind(wx.EVT_BUTTON, self.on_open_database)
-
-        self.btn_create_sample = wx.Button(panel, label="Create Sample DB")
-        self.btn_create_sample.Bind(wx.EVT_BUTTON, self.on_create_sample_database)
-
-        self.btn_import_csv = wx.Button(panel, label="Import CSV...")
-        self.btn_import_csv.Bind(wx.EVT_BUTTON, self.on_import_csv)
-
-        self.btn_export_csv = wx.Button(panel, label="Export CSV...")
-        self.btn_export_csv.Bind(wx.EVT_BUTTON, self.on_export_csv)
-
-        top_bar.Add(self.btn_open, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        top_bar.Add(self.btn_create_sample, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        top_bar.AddStretchSpacer(1)
-        top_bar.Add(self.btn_import_csv, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        top_bar.Add(self.btn_export_csv, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        main_sizer.Add(top_bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 5)
+        self._build_menu_bar()
 
         # Search / Filter Bar
         filter_bar = wx.BoxSizer(wx.HORIZONTAL)
@@ -189,17 +220,37 @@ class RequirementsEditor(wx.Frame):
         self.choice_filter_col.Bind(wx.EVT_CHOICE, lambda evt: self._refresh_grid_view())
         filter_bar.Add(self.choice_filter_col, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
 
-        self.btn_clear_filter = wx.Button(panel, label="Clear")
-        self.btn_clear_filter.Bind(wx.EVT_BUTTON, self._on_clear_filter)
-        filter_bar.Add(self.btn_clear_filter, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-
         self.lbl_match_count = wx.StaticText(panel, label="")
         filter_bar.AddStretchSpacer(1)
         filter_bar.Add(self.lbl_match_count, 0, wx.RIGHT | wx.ALIGN_CENTER_VERTICAL, 8)
         main_sizer.Add(filter_bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
 
-        # Grid
-        self.grid = gridlib.Grid(panel)
+        # Split view: requirement hierarchy tree on the left, grid on the right.
+        self.splitter = wx.SplitterWindow(panel, style=wx.SP_LIVE_UPDATE)
+        self.tree_panel = wx.Panel(self.splitter)
+        self.grid_panel = wx.Panel(self.splitter)
+
+        tree_sizer = wx.BoxSizer(wx.VERTICAL)
+        tree_header = wx.StaticText(self.tree_panel, label="Requirement Hierarchy")
+        tree_header.SetFont(
+            wx.Font(10, wx.FONTFAMILY_DEFAULT, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_BOLD)
+        )
+        tree_sizer.Add(tree_header, 0, wx.ALL, 8)
+
+        self.tree = wx.TreeCtrl(
+            self.tree_panel,
+            style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT | wx.TR_FULL_ROW_HIGHLIGHT,
+        )
+        self.tree.AddRoot("All Requirements")
+        self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_tree_sel_changed)
+        self.tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self._on_tree_item_activated)
+        self.tree.Bind(wx.EVT_TREE_ITEM_MENU, self._on_tree_right_click)
+        tree_sizer.Add(self.tree, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+        self.tree_panel.SetSizer(tree_sizer)
+
+        grid_sizer = wx.BoxSizer(wx.VERTICAL)
+        self.grid = gridlib.Grid(self.grid_panel)
         self.grid.CreateGrid(0, 0)
         self.grid.EnableEditing(True)
         self.grid.SetRowLabelSize(42)
@@ -207,46 +258,18 @@ class RequirementsEditor(wx.Frame):
         self.grid.Bind(gridlib.EVT_GRID_CELL_CHANGED, self._on_cell_changed)
         self.grid.Bind(gridlib.EVT_GRID_LABEL_LEFT_CLICK, self._on_header_click)
         self.grid.Bind(gridlib.EVT_GRID_CELL_LEFT_DCLICK, self._on_cell_dclick)
+        self.grid.Bind(gridlib.EVT_GRID_SELECT_CELL, self._on_grid_select_cell)
+        self.grid.Bind(gridlib.EVT_GRID_CELL_RIGHT_CLICK, self._on_grid_right_click)
+        self.grid.Bind(gridlib.EVT_GRID_LABEL_RIGHT_CLICK, self._on_grid_label_right_click)
         self.grid.Bind(wx.EVT_SIZE, self._on_grid_resize)
-        main_sizer.Add(self.grid, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+        grid_sizer.Add(self.grid, 1, wx.EXPAND)
+        self.grid_panel.SetSizer(grid_sizer)
 
-        # Bottom Toolbar
-        bottom_bar = wx.BoxSizer(wx.HORIZONTAL)
-
-        self.btn_add_row = wx.Button(panel, label="Add Row")
-        self.btn_add_row.Bind(wx.EVT_BUTTON, self.on_add_row)
-
-        self.btn_dup_row = wx.Button(panel, label="Duplicate Row")
-        self.btn_dup_row.Bind(wx.EVT_BUTTON, self.on_duplicate_row)
-
-        self.btn_delete_row = wx.Button(panel, label="Delete Selected")
-        self.btn_delete_row.Bind(wx.EVT_BUTTON, self.on_delete_row)
-
-        self.btn_edit_text = wx.Button(panel, label="Edit Text...")
-        self.btn_edit_text.Bind(wx.EVT_BUTTON, self.on_edit_text)
-
-        self.btn_edit_parents = wx.Button(panel, label="Edit Parents...")
-        self.btn_edit_parents.Bind(wx.EVT_BUTTON, lambda evt: self.on_edit_relations("parents"))
-
-        self.btn_edit_children = wx.Button(panel, label="Edit Children...")
-        self.btn_edit_children.Bind(wx.EVT_BUTTON, lambda evt: self.on_edit_relations("children"))
-
-        self.btn_reload = wx.Button(panel, label="Discard / Reload")
-        self.btn_reload.Bind(wx.EVT_BUTTON, self.on_reload)
-
-        self.btn_save = wx.Button(panel, label="Save Changes")
-        self.btn_save.Bind(wx.EVT_BUTTON, self.on_save_changes)
-
-        bottom_bar.Add(self.btn_add_row, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_dup_row, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_delete_row, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_edit_text, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_edit_parents, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_edit_children, 0, wx.ALL, 4)
-        bottom_bar.AddStretchSpacer(1)
-        bottom_bar.Add(self.btn_reload, 0, wx.ALL, 4)
-        bottom_bar.Add(self.btn_save, 0, wx.ALL, 4)
-        main_sizer.Add(bottom_bar, 0, wx.EXPAND | wx.ALL, 5)
+        self.splitter.SplitVertically(self.tree_panel, self.grid_panel, self.TREE_SASH_WIDTH)
+        self.splitter.SetMinimumPaneSize(240)
+        self.splitter.SetSashGravity(0.0)
+        self.splitter.Bind(wx.EVT_SPLITTER_SASH_POS_CHANGED, self._on_tree_sash_changed)
+        main_sizer.Add(self.splitter, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
 
         panel.SetSizer(main_sizer)
 
@@ -257,58 +280,202 @@ class RequirementsEditor(wx.Frame):
 
         self._set_controls_enabled(False)
 
+    def _build_menu_bar(self):
+        menu_bar = wx.MenuBar()
+        self.id_show_in_grid = wx.NewIdRef()
+
+        file_menu = wx.Menu()
+        self.mi_open = file_menu.Append(wx.ID_ANY, "Open DB...\tCtrl+O")
+        self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty DB...\tCtrl+N")
+        self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create IEEE 802.1Q Sample DB...")
+        file_menu.AppendSeparator()
+        self.mi_import_csv = file_menu.Append(wx.ID_ANY, "Import CSV...\tCtrl+I")
+        self.mi_export_csv = file_menu.Append(wx.ID_ANY, "Export CSV...\tCtrl+Shift+E")
+        file_menu.AppendSeparator()
+        self.mi_save = file_menu.Append(wx.ID_ANY, "Save Changes\tCtrl+S")
+        menu_bar.Append(file_menu, "&File")
+
+        edit_menu = wx.Menu()
+        self.mi_add_row = edit_menu.Append(wx.ID_ANY, "Add Row\tInsert")
+        self.mi_dup_row = edit_menu.Append(wx.ID_ANY, "Duplicate Row\tCtrl+Shift+D")
+        self.mi_delete_row = edit_menu.Append(wx.ID_ANY, "Delete Selected\tCtrl+D")
+        edit_menu.AppendSeparator()
+        self.mi_edit_text = edit_menu.Append(wx.ID_ANY, "Edit Text...\tCtrl+E")
+        self.mi_edit_parents = edit_menu.Append(wx.ID_ANY, "Edit Parents...\tCtrl+P")
+        self.mi_edit_children = edit_menu.Append(wx.ID_ANY, "Edit Children...\tCtrl+Shift+P")
+        edit_menu.AppendSeparator()
+        self.mi_reload = edit_menu.Append(wx.ID_ANY, "Discard / Reload\tCtrl+R")
+        menu_bar.Append(edit_menu, "&Edit")
+
+        view_menu = wx.Menu()
+        self.mi_toggle_tree = view_menu.Append(
+            wx.ID_ANY, "Show Tree\tCtrl+T", kind=wx.ITEM_CHECK
+        )
+        self.mi_expand_tree = view_menu.Append(wx.ID_ANY, "Expand Tree")
+        self.mi_collapse_tree = view_menu.Append(wx.ID_ANY, "Collapse Tree")
+        view_menu.AppendSeparator()
+        self.mi_focus_filter = view_menu.Append(wx.ID_ANY, "Focus Filter\tCtrl+F")
+        self.mi_clear_filter = view_menu.Append(wx.ID_ANY, "Clear Filter")
+        menu_bar.Append(view_menu, "&View")
+
+        self.SetMenuBar(menu_bar)
+        self.mi_toggle_tree.Check(self.tree_visible)
+
+        bindings = (
+            (self.mi_open, self.on_open_database),
+            (self.mi_new_empty, self.on_create_empty_database),
+            (self.mi_create_sample, self.on_create_sample_database),
+            (self.mi_import_csv, self.on_import_csv),
+            (self.mi_export_csv, self.on_export_csv),
+            (self.mi_save, self.on_save_changes),
+            (self.mi_add_row, self.on_add_row),
+            (self.mi_dup_row, self.on_duplicate_row),
+            (self.mi_delete_row, self.on_delete_row),
+            (self.mi_edit_text, self.on_edit_text),
+            (self.mi_reload, self.on_reload),
+            (self.mi_toggle_tree, self.on_toggle_tree),
+            (self.mi_expand_tree, self.on_expand_tree),
+            (self.mi_collapse_tree, self.on_collapse_tree),
+            (self.mi_focus_filter, self._focus_search),
+            (self.mi_clear_filter, self._on_clear_filter),
+        )
+        for item, handler in bindings:
+            self.Bind(wx.EVT_MENU, handler, id=item.GetId())
+        self.Bind(
+            wx.EVT_MENU,
+            lambda evt: self.on_edit_relations("parents"),
+            id=self.mi_edit_parents.GetId(),
+        )
+        self.Bind(
+            wx.EVT_MENU,
+            lambda evt: self.on_edit_relations("children"),
+            id=self.mi_edit_children.GetId(),
+        )
+        self.Bind(wx.EVT_MENU, self._on_show_in_grid, id=self.id_show_in_grid.GetId())
+
+        self.db_action_menu_items = (
+            self.mi_import_csv,
+            self.mi_export_csv,
+            self.mi_save,
+            self.mi_add_row,
+            self.mi_dup_row,
+            self.mi_delete_row,
+            self.mi_edit_text,
+            self.mi_edit_parents,
+            self.mi_edit_children,
+            self.mi_reload,
+            self.mi_clear_filter,
+        )
+
     def _bind_shortcuts(self):
-        id_open = wx.NewIdRef()
-        id_save = wx.NewIdRef()
-        id_find = wx.NewIdRef()
-        id_new_row = wx.NewIdRef()
-        id_dup_row = wx.NewIdRef()
-        id_del_row = wx.NewIdRef()
-        id_edit_text = wx.NewIdRef()
-        id_reload = wx.NewIdRef()
         id_esc = wx.NewIdRef()
-
-        self.Bind(wx.EVT_MENU, self.on_open_database, id=id_open)
-        self.Bind(wx.EVT_MENU, self.on_save_changes, id=id_save)
-        self.Bind(wx.EVT_MENU, self._focus_search, id=id_find)
-        self.Bind(wx.EVT_MENU, self.on_add_row, id=id_new_row)
-        self.Bind(wx.EVT_MENU, self.on_duplicate_row, id=id_dup_row)
-        self.Bind(wx.EVT_MENU, self.on_delete_row, id=id_del_row)
-        self.Bind(wx.EVT_MENU, self.on_edit_text, id=id_edit_text)
-        self.Bind(wx.EVT_MENU, self.on_reload, id=id_reload)
         self.Bind(wx.EVT_MENU, self._on_escape, id=id_esc)
-
-        accel = wx.AcceleratorTable([
-            (wx.ACCEL_CTRL, ord("O"), id_open),
-            (wx.ACCEL_CTRL, ord("S"), id_save),
-            (wx.ACCEL_CTRL, ord("F"), id_find),
-            (wx.ACCEL_CTRL, ord("N"), id_new_row),
-            (wx.ACCEL_CTRL | wx.ACCEL_SHIFT, ord("D"), id_dup_row),
-            (wx.ACCEL_CTRL, ord("D"), id_del_row),
-            (wx.ACCEL_CTRL, ord("E"), id_edit_text),
-            (wx.ACCEL_CTRL, ord("R"), id_reload),
-            (wx.ACCEL_NORMAL, wx.WXK_F5, id_reload),
-            (wx.ACCEL_NORMAL, wx.WXK_ESCAPE, id_esc),
-        ])
-        self.SetAcceleratorTable(accel)
+        accel_entries = [(wx.ACCEL_NORMAL, wx.WXK_ESCAPE, id_esc)]
+        if getattr(self, "mi_reload", None):
+            accel_entries.append((wx.ACCEL_NORMAL, wx.WXK_F5, self.mi_reload.GetId()))
+        self.SetAcceleratorTable(wx.AcceleratorTable(accel_entries))
 
     def _set_controls_enabled(self, enabled: bool):
-        for ctrl in (
-            self.btn_import_csv,
-            self.btn_export_csv,
-            self.txt_search,
-            self.choice_filter_col,
-            self.btn_clear_filter,
-            self.btn_add_row,
-            self.btn_dup_row,
-            self.btn_delete_row,
-            self.btn_edit_text,
-            self.btn_edit_parents,
-            self.btn_edit_children,
-            self.btn_reload,
-            self.btn_save,
-        ):
+        for ctrl in (self.txt_search, self.choice_filter_col):
             ctrl.Enable(enabled)
+        for item in self.db_action_menu_items:
+            item.Enable(enabled)
+
+    # ------------------------------------------------------------------
+    # Context menus
+    # ------------------------------------------------------------------
+
+    def _show_popup_menu(self, window, position, entries):
+        """entries are (command_id, label, enabled) tuples or None for a separator."""
+        menu = wx.Menu()
+        try:
+            for entry in entries:
+                if entry is None:
+                    menu.AppendSeparator()
+                    continue
+                menu_id, label, enabled = entry
+                item = wx.MenuItem(menu, menu_id, label)
+                menu.Append(item)
+                item.Enable(enabled)
+            window.PopupMenu(menu, position)
+        finally:
+            menu.Destroy()
+
+    def _show_grid_context_menu(self, position):
+        enabled = self.conn is not None
+        entries = (
+            (self.mi_edit_text.GetId(), "Edit Text...", enabled),
+            (self.mi_edit_parents.GetId(), "Edit Parents...", enabled),
+            (self.mi_edit_children.GetId(), "Edit Children...", enabled),
+            None,
+            (self.mi_dup_row.GetId(), "Duplicate Row", enabled),
+            (self.mi_delete_row.GetId(), "Delete Selected", enabled),
+            None,
+            (self.mi_save.GetId(), "Save Changes", enabled),
+        )
+        self._show_popup_menu(self.grid, position, entries)
+
+    def _show_tree_context_menu(self, position):
+        enabled = self.conn is not None
+        entries = (
+            (self.id_show_in_grid.GetId(), "Show in Grid", enabled),
+            None,
+            (self.mi_edit_text.GetId(), "Edit Text...", enabled),
+            (self.mi_edit_parents.GetId(), "Edit Parents...", enabled),
+            (self.mi_edit_children.GetId(), "Edit Children...", enabled),
+            None,
+            (self.mi_dup_row.GetId(), "Duplicate Requirement", enabled),
+            (self.mi_delete_row.GetId(), "Delete Requirement", enabled),
+            None,
+            (self.mi_expand_tree.GetId(), "Expand Tree", True),
+            (self.mi_collapse_tree.GetId(), "Collapse Tree", True),
+        )
+        self._show_popup_menu(self.tree, position, entries)
+
+    def _prepare_grid_context(self, row: int, col: int) -> bool:
+        if not 0 <= row < len(self.filtered_indices):
+            return False
+        self._syncing_selection = True
+        try:
+            last_col = max(self.grid.GetNumberCols() - 1, 0)
+            cursor_col = col if 0 <= col <= last_col else 0
+            self.grid.SelectBlock(row, 0, row, last_col, False)
+            self.grid.SetGridCursor(row, cursor_col)
+            self._select_tree_item(self.filtered_indices[row])
+        finally:
+            self._syncing_selection = False
+        return True
+
+    def _on_grid_right_click(self, event):
+        if self._prepare_grid_context(event.GetRow(), event.GetCol()):
+            self._show_grid_context_menu(event.GetPosition())
+        else:
+            event.Skip()
+
+    def _on_grid_label_right_click(self, event):
+        # Row headers get the row menu; column headers keep default behaviour.
+        if self._prepare_grid_context(event.GetRow(), 0):
+            self._show_grid_context_menu(event.GetPosition())
+        else:
+            event.Skip()
+
+    def _on_tree_right_click(self, event):
+        data_idx = self.tree_item_to_data.get(event.GetItem())
+        if data_idx is not None:
+            self._syncing_selection = True
+            try:
+                self._select_grid_row(data_idx)
+            finally:
+                self._syncing_selection = False
+        self._show_tree_context_menu(event.GetPoint())
+
+    def _on_show_in_grid(self, event):
+        data_idx = self._get_selected_data_index()
+        if data_idx is None:
+            return
+        self._select_grid_row(data_idx)
+        self.grid.SetFocus()
+        self._update_status_bar()
 
     def _set_dirty(self, dirty: bool):
         self.dirty = dirty
@@ -367,60 +534,130 @@ class RequirementsEditor(wx.Frame):
             return
         with wx.FileDialog(
             self,
-            "Open or Create SQLite Database",
+            "Open Existing SQLite Database",
             wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
-            style=wx.FD_OPEN,
-        ) as dlg:
-            if dlg.ShowModal() == wx.ID_OK:
-                self._connect_db(dlg.GetPath())
-
-    def on_create_sample_database(self, event):
-        if not self._confirm_discard_changes():
-            return
-        with wx.FileDialog(
-            self,
-            "Save Sample Requirements Database",
-            defaultFile="requirements_sample.db",
-            wildcard="SQLite Files (*.db;*.sqlite)|*.db;*.sqlite",
-            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             path = dlg.GetPath()
+            if not os.path.isfile(path):
+                wx.MessageBox(
+                    f"The database file does not exist:\n{path}",
+                    "File Not Found",
+                    wx.OK | wx.ICON_WARNING,
+                )
+                return
+            self._connect_db(path)
 
+    def on_create_empty_database(self, event):
+        if not self._confirm_discard_changes():
+            return
+
+        default_dir = os.path.dirname(os.path.abspath(self.db_path)) if self.db_path else ""
+        with wx.FileDialog(
+            self,
+            "Create New Empty Requirements Database",
+            defaultDir=default_dir,
+            defaultFile="requirements.db",
+            wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            path = dlg.GetPath().strip()
+
+        if not path:
+            return
+        if not os.path.splitext(path)[1]:
+            path += ".db"
+
+        if self._target_is_current_db(path):
+            wx.MessageBox(
+                "That database is currently open. Choose a different file name.",
+                "Choose Another File",
+                wx.OK | wx.ICON_WARNING,
+            )
+            return
+
+        self._create_empty_database_at(path)
+
+    def _target_is_current_db(self, path: str) -> bool:
+        return bool(self.db_path and os.path.abspath(path) == os.path.abspath(self.db_path))
+
+    def _create_empty_database_at(self, path: str) -> bool:
+        """Create a schema-only database at path and open it."""
         try:
+            if os.path.exists(path):
+                os.remove(path)
             conn = sqlite3.connect(path)
-            self._ensure_schema(conn)
-            cursor = conn.cursor()
+            try:
+                self._ensure_schema(conn)
+            finally:
+                conn.close()
+        except (OSError, sqlite3.Error) as e:
+            wx.MessageBox(f"Failed to create new database:\n{e}", "Create Error", wx.OK | wx.ICON_ERROR)
+            return False
+        return self._connect_db(path)
+
+    def on_create_sample_database(self, event):
+        if not self._confirm_discard_changes():
+            return
+
+        default_dir = os.path.dirname(os.path.abspath(self.db_path)) if self.db_path else ""
+        with wx.FileDialog(
+            self,
+            "Create IEEE 802.1Q Sample Requirements Database",
+            defaultDir=default_dir,
+            defaultFile="ieee8021q_2022_sample.db",
+            wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            path = dlg.GetPath().strip()
+
+        if not path:
+            return
+        if not os.path.splitext(path)[1]:
+            path += ".db"
+
+        if self._target_is_current_db(path):
+            wx.MessageBox(
+                "That database is currently open. Choose a different file name.",
+                "Choose Another File",
+                wx.OK | wx.ICON_WARNING,
+            )
+            return
+
+        if not self._create_empty_database_at(path):
+            return
+        self._populate_ieee8021q_sample()
+
+    def _populate_ieee8021q_sample(self):
+        try:
+            cursor = self.conn.cursor()
             cursor.executemany(
                 """
-                INSERT OR IGNORE INTO requirements (req_code, title, reference, status, notes)
+                INSERT INTO requirements (req_code, title, reference, status, notes)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                [
-                    ("REQ-001", "System shall authenticate users via SSO", "SPEC-SSO-01", "Active", "SAML 2.0 and OIDC"),
-                    ("REQ-002", "Support role-based access control", "SPEC-RBAC-02", "In Review", "Admin, Editor, Viewer roles"),
-                    ("REQ-003", "Export audit logs to CSV format", "SPEC-AUDIT-03", "Draft", "Include timestamps and user IDs"),
-                    ("REQ-004", "Dashboard load time under 2 seconds", "PERF-004", "Active", "Tested with 10k records"),
-                ],
+                IEEE8021Q_SAMPLE_REQUIREMENTS,
             )
             cursor.executemany(
                 """
-                INSERT OR IGNORE INTO requirement_parents (child_req_code, parent_req_code)
+                INSERT INTO requirement_parents (child_req_code, parent_req_code)
                 VALUES (?, ?)
                 """,
-                [
-                    ("REQ-002", "REQ-001"),
-                    ("REQ-003", "REQ-002"),
-                ],
+                IEEE8021Q_SAMPLE_PARENT_LINKS,
             )
-            conn.commit()
-            conn.close()
-            self._connect_db(path)
+            self.conn.commit()
+            self.load_requirements()
         except sqlite3.Error as e:
+            self.conn.rollback()
             wx.MessageBox(f"Failed to create sample DB:\n{e}", "Database Error", wx.OK | wx.ICON_ERROR)
 
-    def _connect_db(self, path: str):
+    def _connect_db(self, path: str) -> bool:
         if self.conn:
             self.conn.close()
             self.conn = None
@@ -432,10 +669,13 @@ class RequirementsEditor(wx.Frame):
             self.db_path = path
             self.sort_col_idx = None
             self.sort_ascending = True
+            self._tree_has_been_populated = False
             self._set_controls_enabled(True)
             self.load_requirements()
+            return True
         except sqlite3.Error as e:
             wx.MessageBox(f"Could not open database:\n{e}", "Connection Error", wx.OK | wx.ICON_ERROR)
+            return False
 
     def load_requirements(self):
         if not self.conn:
@@ -584,7 +824,262 @@ class RequirementsEditor(wx.Frame):
             self._suppress_cell_event = False
 
         self.lbl_match_count.SetLabel(f"Showing {len(self.filtered_indices)} of {len(self.rows)}")
+        self._refresh_tree_view()
         self._update_status_bar()
+
+    # ------------------------------------------------------------------
+    # Hierarchy tree
+    # ------------------------------------------------------------------
+
+    def _iter_tree_items(self):
+        """Yield all real (non-root) items currently in the tree."""
+        root = self.tree.GetRootItem()
+        if not root.IsOk():
+            return
+        stack = []
+        item, cookie = self.tree.GetFirstChild(root)
+        while item.IsOk():
+            stack.append(item)
+            item, cookie = self.tree.GetNextChild(root, cookie)
+        while stack:
+            item = stack.pop()
+            yield item
+            child, child_cookie = self.tree.GetFirstChild(item)
+            while child.IsOk():
+                stack.append(child)
+                child, child_cookie = self.tree.GetNextChild(item, child_cookie)
+
+    def _capture_tree_state(self) -> tuple[set[str], str | None]:
+        expanded_codes: set[str] = set()
+        for item in self._iter_tree_items():
+            if not item.IsOk() or not self.tree.IsExpanded(item):
+                continue
+            data_idx = self.tree_item_to_data.get(item)
+            if data_idx is None or data_idx >= len(self.rows):
+                continue
+            code = self.rows[data_idx]["values"].get("req_code", "").strip()
+            if code:
+                expanded_codes.add(code)
+
+        selected_code = None
+        selected_item = self.tree.GetSelection()
+        if selected_item.IsOk():
+            data_idx = self.tree_item_to_data.get(selected_item)
+            if data_idx is not None and data_idx < len(self.rows):
+                selected_code = self.rows[data_idx]["values"].get("req_code", "").strip() or None
+        return expanded_codes, selected_code
+
+    @staticmethod
+    def _tree_sort_key(code: str):
+        return (code.lower(), code)
+
+    def _tree_label(self, data_idx: int) -> str:
+        vals = self.rows[data_idx]["values"]
+        code = vals.get("req_code", "").strip() or "(no code)"
+        title = vals.get("title", "").strip() or "(Untitled)"
+        status = vals.get("status", "").strip() or "Draft"
+        return f"{code} — {title}  [{status}]"
+
+    def _refresh_tree_view(self):
+        """Rebuild the parent/child hierarchy from the in-memory rows."""
+        if not hasattr(self, "tree"):
+            return
+
+        previous_suppression = self._suppress_tree_event
+        self._suppress_tree_event = True
+        try:
+            expanded_codes, selected_code = self._capture_tree_state()
+            first_build = not self._tree_has_been_populated
+
+            self.tree.DeleteAllItems()
+            self.tree_item_to_data.clear()
+            self.data_to_tree_items.clear()
+            root = self.tree.AddRoot("All Requirements")
+
+            code_to_index: dict[str, int] = {}
+            for idx, row in enumerate(self.rows):
+                code = row["values"].get("req_code", "").strip()
+                if code:
+                    code_to_index.setdefault(code, idx)
+
+            children_map: dict[str, list[str]] = {code: [] for code in code_to_index}
+            has_parent: set[str] = set()
+            for child_code, parent_code in self.parent_links:
+                if child_code in code_to_index and parent_code in code_to_index:
+                    children_map[parent_code].append(child_code)
+                    has_parent.add(child_code)
+            for code in children_map:
+                children_map[code] = sorted(set(children_map[code]), key=self._tree_sort_key)
+
+            covered: set[str] = set()
+
+            def add_node(parent_item, code: str, path: set[str]):
+                # Guard against cycles in databases edited outside this app.
+                if code in path:
+                    return
+                data_idx = code_to_index[code]
+                item = self.tree.AppendItem(parent_item, self._tree_label(data_idx))
+                self.tree_item_to_data[item] = data_idx
+                self.data_to_tree_items.setdefault(data_idx, []).append(item)
+
+                status = self.rows[data_idx]["values"].get("status", "").strip().lower()
+                if status == "deleted":
+                    self.tree.SetItemTextColour(item, wx.Colour(128, 128, 128))
+                elif status == "active":
+                    self.tree.SetItemBold(item, True)
+
+                for child_code in children_map.get(code, []):
+                    add_node(item, child_code, path | {code})
+                covered.add(code)
+
+            for code in sorted(code_to_index, key=self._tree_sort_key):
+                if code not in has_parent:
+                    add_node(root, code, set())
+            # Anything left is part of a cycle or references only missing parents.
+            for code in sorted(code_to_index, key=self._tree_sort_key):
+                if code not in covered:
+                    add_node(root, code, set())
+
+            top_level_items = []
+            item, cookie = self.tree.GetFirstChild(root)
+            while item.IsOk():
+                top_level_items.append(item)
+                item, cookie = self.tree.GetNextChild(root, cookie)
+
+            if first_build:
+                for item in top_level_items:
+                    self.tree.Expand(item)
+                self._tree_has_been_populated = True
+            else:
+                for data_idx, items in self.data_to_tree_items.items():
+                    code = self.rows[data_idx]["values"].get("req_code", "").strip()
+                    if code in expanded_codes:
+                        for item in items:
+                            if item.IsOk():
+                                self.tree.Expand(item)
+
+            target_idx = None
+            if selected_code in code_to_index:
+                target_idx = code_to_index[selected_code]
+            elif 0 <= self.grid.GetGridCursorRow() < len(self.filtered_indices):
+                target_idx = self.filtered_indices[self.grid.GetGridCursorRow()]
+            if target_idx is not None:
+                for item in self.data_to_tree_items.get(target_idx, []):
+                    if item.IsOk():
+                        self._reveal_tree_item(item)
+                        break
+        finally:
+            self._suppress_tree_event = previous_suppression
+
+    def _reveal_tree_item(self, item):
+        """Expand ancestors, scroll to and select a tree item."""
+        root = self.tree.GetRootItem()
+        parent = self.tree.GetItemParent(item)
+        while parent.IsOk() and parent != root:
+            if not self.tree.IsExpanded(parent):
+                self.tree.Expand(parent)
+            parent = self.tree.GetItemParent(parent)
+        self.tree.EnsureVisible(item)
+        self.tree.SelectItem(item)
+
+    def _select_tree_item(self, data_idx: int | None):
+        if data_idx is None:
+            return
+        previous_suppression = self._suppress_tree_event
+        self._suppress_tree_event = True
+        try:
+            for item in self.data_to_tree_items.get(data_idx, []):
+                if not item.IsOk():
+                    continue
+                self._reveal_tree_item(item)
+                break
+        finally:
+            self._suppress_tree_event = previous_suppression
+
+    def _select_grid_row(self, data_idx: int):
+        """Show a requirement in the grid, clearing filters if it is hidden."""
+        if data_idx not in self.filtered_indices:
+            self.txt_search.ChangeValue("")
+            self.choice_filter_col.SetSelection(0)
+            self._refresh_grid_view()
+        if data_idx not in self.filtered_indices:
+            return
+
+        row = self.filtered_indices.index(data_idx)
+        last_col = max(self.grid.GetNumberCols() - 1, 0)
+        title_col = self.display_columns.index("title") if "title" in self.display_columns else min(1, last_col)
+        self.grid.SelectBlock(row, 0, row, last_col, False)
+        self.grid.MakeCellVisible(row, title_col)
+        self.grid.SetGridCursor(row, title_col)
+
+    def _on_tree_sel_changed(self, event):
+        if self._suppress_tree_event or self._syncing_selection:
+            event.Skip()
+            return
+        item = event.GetItem()
+        data_idx = self.tree_item_to_data.get(item)
+        if data_idx is None:
+            event.Skip()
+            return
+
+        self._syncing_selection = True
+        try:
+            self._select_grid_row(data_idx)
+        finally:
+            self._syncing_selection = False
+        self._update_status_bar()
+        event.Skip()
+
+    def _on_tree_item_activated(self, event):
+        if self._suppress_tree_event:
+            return
+        data_idx = self.tree_item_to_data.get(event.GetItem())
+        if data_idx is None:
+            return
+        self._syncing_selection = True
+        try:
+            self._select_grid_row(data_idx)
+        finally:
+            self._syncing_selection = False
+        self.on_edit_text(None)
+        event.Skip()
+
+    def _on_grid_select_cell(self, event):
+        if self._suppress_cell_event or self._syncing_selection:
+            event.Skip()
+            return
+        row = event.GetRow()
+        if 0 <= row < len(self.filtered_indices):
+            self._select_tree_item(self.filtered_indices[row])
+        event.Skip()
+
+    def on_expand_tree(self, event):
+        for item in self._iter_tree_items():
+            if item.IsOk():
+                self.tree.Expand(item)
+
+    def on_collapse_tree(self, event):
+        for item in reversed(list(self._iter_tree_items())):
+            if item.IsOk() and self.tree.GetChildrenCount(item) > 0:
+                self.tree.Collapse(item)
+
+    def on_toggle_tree(self, event):
+        self.tree_visible = not self.tree_visible
+        if self.tree_visible:
+            self.splitter.SplitVertically(self.tree_panel, self.grid_panel, self.tree_sash_pos)
+            self.splitter.SetMinimumPaneSize(240)
+            self.splitter.SetSashGravity(0.0)
+        else:
+            if self.splitter.IsSplit():
+                self.tree_sash_pos = self.splitter.GetSashPosition()
+                self.splitter.Unsplit(self.tree_panel)
+        self.mi_toggle_tree.Check(self.tree_visible)
+        wx.CallAfter(self._auto_stretch_columns)
+
+    def _on_tree_sash_changed(self, event):
+        if self.splitter.IsSplit():
+            self.tree_sash_pos = self.splitter.GetSashPosition()
+        event.Skip()
 
     def _style_cell(self, grid_r: int, c_idx: int, col_name: str, val: str, is_deleted: bool = False):
         font = self.grid.GetDefaultCellFont()
@@ -631,7 +1126,14 @@ class RequirementsEditor(wx.Frame):
         for extra in ("In Review", "Deferred", "Deleted"):
             if s_counts[extra] > 0:
                 s_parts.append(f"{extra}: {s_counts[extra]}")
-        self.SetStatusText(f"Status — {' | '.join(s_parts)}", 1)
+        status_text = f"Status — {' | '.join(s_parts)}"
+
+        selected_idx = self._get_selected_data_index()
+        if selected_idx is not None:
+            code = self.rows[selected_idx]["values"].get("req_code", "").strip()
+            if code:
+                status_text += f"  |  Selected: {code}"
+        self.SetStatusText(status_text, 1)
 
     def _generate_next_req_code(self) -> str:
         max_num = 0
@@ -675,7 +1177,7 @@ class RequirementsEditor(wx.Frame):
         self._style_cell(grid_r, c_idx, col_name, new_val, self._is_deleted_row(self.rows[data_idx]))
         self._set_dirty(True)
         self._update_status_bar()
-        if col_name == "status":
+        if col_name in ("req_code", "title", "status"):
             wx.CallAfter(self._refresh_grid_view)
 
     def _on_header_click(self, event):
