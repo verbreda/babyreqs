@@ -13,6 +13,123 @@ import yaml
 
 STATUS_CHOICES = ["Draft", "In Review", "Active", "Deferred", "Deleted"]
 
+# High-contrast palettes: light values are for light backgrounds, dark values
+# are for dark backgrounds. Each status has a subtle row tint, a stronger
+# status-cell background/foreground pair, and a tree text colour.
+STATUS_COLOURS = {
+    "light": {
+        "Draft": {
+            "row": "#FFF8E6",
+            "status_bg": "#FFE0B2",
+            "status_fg": "#6D3B00",
+            "tree": "#8A4B00",
+        },
+        "In Review": {
+            "row": "#F6EFFF",
+            "status_bg": "#E1D5F5",
+            "status_fg": "#4A2570",
+            "tree": "#6A3D9A",
+        },
+        "Active": {
+            "row": "#EAF6EE",
+            "status_bg": "#CDEBD5",
+            "status_fg": "#14532D",
+            "tree": "#1B7F3A",
+        },
+        "Deferred": {
+            "row": "#FFF9DB",
+            "status_bg": "#FFF0A8",
+            "status_fg": "#6B5300",
+            "tree": "#8A6D00",
+        },
+        "Deleted": {
+            "row": "#FDECEA",
+            "status_bg": "#F8D2CE",
+            "status_fg": "#8C1D18",
+            "tree": "#B3261E",
+        },
+        "Unknown": {
+            "row": "#FFFFFF",
+            "status_bg": "#EDEDED",
+            "status_fg": "#333333",
+            "tree": "#555555",
+        },
+    },
+    "dark": {
+        "Draft": {
+            "row": "#342A17",
+            "status_bg": "#5A3D12",
+            "status_fg": "#FFD8A8",
+            "tree": "#FFB74D",
+        },
+        "In Review": {
+            "row": "#302343",
+            "status_bg": "#4A3266",
+            "status_fg": "#E8D3FF",
+            "tree": "#CE93D8",
+        },
+        "Active": {
+            "row": "#183323",
+            "status_bg": "#1F5130",
+            "status_fg": "#C8F0D2",
+            "tree": "#81C784",
+        },
+        "Deferred": {
+            "row": "#34300F",
+            "status_bg": "#55501A",
+            "status_fg": "#FFF0A8",
+            "tree": "#FFD54F",
+        },
+        "Deleted": {
+            "row": "#3A1F1D",
+            "status_bg": "#5C2A26",
+            "status_fg": "#FFD2CE",
+            "tree": "#EF9A9A",
+        },
+        "Unknown": {
+            "row": "#1E2022",
+            "status_bg": "#33383C",
+            "status_fg": "#E0E0E0",
+            "tree": "#C8C8C8",
+        },
+    },
+}
+
+
+def _relative_luminance(colour: wx.Colour) -> float:
+    channels = [colour.GetRed() / 255.0, colour.GetGreen() / 255.0, colour.GetBlue() / 255.0]
+    linear = [
+        value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+        for value in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _is_dark_theme() -> bool:
+    try:
+        background = wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW)
+    except Exception:
+        return False
+    return _relative_luminance(background) < 0.35
+
+
+def _status_colour_spec(status: str, dark: bool | None = None) -> dict[str, str]:
+    theme = "dark" if (_is_dark_theme() if dark is None else dark) else "light"
+    palette = STATUS_COLOURS[theme]
+    normalized = next(
+        (choice for choice in STATUS_CHOICES if choice.lower() == status.strip().lower()),
+        "Unknown",
+    )
+    return palette[normalized]
+
+
+def _as_wx_colour(hex_value: str) -> wx.Colour:
+    return wx.Colour(
+        int(hex_value[1:3], 16),
+        int(hex_value[3:5], 16),
+        int(hex_value[5:7], 16),
+    )
+
 # Illustrative requirements derived from topics in IEEE 802.1Q-2022.
 # These are paraphrases for demo purposes, not normative standard text.
 IEEE8021Q_SAMPLE_REQUIREMENTS = [
@@ -281,6 +398,15 @@ def _pdf_escape(text: str) -> str:
     )
 
 
+def _pdf_colour(hex_value: str | None) -> str:
+    if not hex_value:
+        return "0 0 0 rg"
+    red = int(hex_value[1:3], 16) / 255.0
+    green = int(hex_value[3:5], 16) / 255.0
+    blue = int(hex_value[5:7], 16) / 255.0
+    return f"{red:.3f} {green:.3f} {blue:.3f} rg"
+
+
 def _pdf_estimate_width(text: str, font_size: float, bold: bool = False) -> float:
     narrow = set("iljtfr.,:;'!|()[]{} ")
     wide = set("MW@%")
@@ -344,10 +470,19 @@ class _PdfDocument:
         if self.y - height < PDF_MARGIN:
             self._start_page()
 
-    def _draw(self, text: str, x: float, y: float, size: float, bold: bool = False):
+    def _draw(
+        self,
+        text: str,
+        x: float,
+        y: float,
+        size: float,
+        bold: bool = False,
+        colour: str | None = None,
+    ):
         font = "F2" if bold else "F1"
         self.current_page.append(
-            f"BT /{font} {size} Tf 1 0 0 1 {x:.2f} {y:.2f} Tm ({_pdf_escape(text)}) Tj ET"
+            f"{_pdf_colour(colour)} BT /{font} {size} Tf 1 0 0 1 "
+            f"{x:.2f} {y:.2f} Tm ({_pdf_escape(text)}) Tj ET 0 0 0 rg"
         )
 
     def add_title(self, text: str):
@@ -357,10 +492,10 @@ class _PdfDocument:
         self._draw(text, x, self.y, size, bold=True)
         self.y -= 30
 
-    def add_heading(self, text: str):
+    def add_heading(self, text: str, colour: str | None = None):
         self._ensure_space(34)
         self.y -= 6
-        self._draw(text, PDF_MARGIN, self.y, 13, bold=True)
+        self._draw(text, PDF_MARGIN, self.y, 13, bold=True, colour=colour)
         self.y -= 22
 
     def add_paragraph(self, text: str, size: float = 10, gap_before: float = 0):
@@ -371,7 +506,13 @@ class _PdfDocument:
             self._draw(line, PDF_MARGIN, self.y, size)
             self.y -= size + 4
 
-    def add_field(self, label: str, value: str, size: float = 10):
+    def add_field(
+        self,
+        label: str,
+        value: str,
+        size: float = 10,
+        value_colour: str | None = None,
+    ):
         prefix = f"{label}:"
         value_x = PDF_MARGIN + _pdf_estimate_width(f"{prefix} ", size, True)
         max_width = PDF_PAGE_WIDTH - PDF_MARGIN - value_x
@@ -379,7 +520,7 @@ class _PdfDocument:
             self._ensure_space(size + 4)
             if index == 0:
                 self._draw(prefix, PDF_MARGIN, self.y, size, bold=True)
-            self._draw(line, value_x, self.y, size)
+            self._draw(line, value_x, self.y, size, colour=value_colour)
             self.y -= size + 4
 
     def add_spacer(self, height: float = 8):
@@ -498,8 +639,13 @@ def _build_requirements_pdf(
         values = row["values"]
         code = values.get("req_code", "").strip() or "(no code)"
         title = values.get("title", "").strip() or "(Untitled)"
-        document.add_heading(f"{code} - {title}")
-        document.add_field("Status", values.get("status", "").strip() or "Draft")
+        colour_spec = _status_colour_spec(values.get("status", ""), dark=False)
+        document.add_heading(f"{code} - {title}", colour=colour_spec["tree"])
+        document.add_field(
+            "Status",
+            values.get("status", "").strip() or "Draft",
+            value_colour=colour_spec["status_fg"],
+        )
         if values.get("reference", "").strip():
             document.add_field("Reference", values["reference"].strip())
         document.add_field(
@@ -654,6 +800,7 @@ class RequirementsEditor(wx.Frame):
         self._init_ui()
         self._bind_shortcuts()
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_SYS_COLOUR_CHANGED, self._on_system_colour_changed)
         self.Centre()
 
         if initial_repo_path:
@@ -1252,8 +1399,9 @@ class RequirementsEditor(wx.Frame):
                     is_deleted = self._is_deleted_row(row_dict)
                     for c_idx, col_name in enumerate(self.display_columns):
                         val = self._get_cell_display_value(row_dict, col_name)
+                        status = row_dict["values"].get("status", "").strip()
                         self.grid.SetCellValue(grid_r, c_idx, val)
-                        self._style_cell(grid_r, c_idx, col_name, val, is_deleted)
+                        self._style_cell(grid_r, c_idx, col_name, val, is_deleted, status)
 
             self._auto_stretch_columns()
         finally:
@@ -1359,10 +1507,10 @@ class RequirementsEditor(wx.Frame):
                 self.tree_item_to_data[item] = data_idx
                 self.data_to_tree_items.setdefault(data_idx, []).append(item)
 
-                status = self.rows[data_idx]["values"].get("status", "").strip().lower()
-                if status == "deleted":
-                    self.tree.SetItemTextColour(item, wx.Colour(128, 128, 128))
-                elif status == "active":
+                status = self.rows[data_idx]["values"].get("status", "").strip()
+                colour_spec = _status_colour_spec(status)
+                self.tree.SetItemTextColour(item, _as_wx_colour(colour_spec["tree"]))
+                if status.lower() == "active":
                     self.tree.SetItemBold(item, True)
 
                 for child_code in children_map.get(code, []):
@@ -1518,16 +1666,34 @@ class RequirementsEditor(wx.Frame):
             self.tree_sash_pos = self.splitter.GetSashPosition()
         event.Skip()
 
-    def _style_cell(self, grid_r: int, c_idx: int, col_name: str, val: str, is_deleted: bool = False):
+    def _on_system_colour_changed(self, event):
+        if self.repo_path:
+            self._refresh_grid_view()
+        event.Skip()
+
+    def _style_cell(
+        self,
+        grid_r: int,
+        c_idx: int,
+        col_name: str,
+        val: str,
+        is_deleted: bool = False,
+        status: str = "",
+    ):
         font = self.grid.GetDefaultCellFont()
         font.SetStrikethrough(is_deleted and col_name != "status")
         self.grid.SetCellFont(grid_r, c_idx, font)
+
+        colour_spec = _status_colour_spec(status or (val if col_name == "status" else ""))
+        self.grid.SetCellBackgroundColour(grid_r, c_idx, _as_wx_colour(colour_spec["row"]))
 
         if col_name in ("id", "req_code", "parents", "children"):
             self.grid.SetReadOnly(grid_r, c_idx, True)
             return
 
         if col_name == "status":
+            self.grid.SetCellBackgroundColour(grid_r, c_idx, _as_wx_colour(colour_spec["status_bg"]))
+            self.grid.SetCellTextColour(grid_r, c_idx, _as_wx_colour(colour_spec["status_fg"]))
             self.grid.SetCellEditor(grid_r, c_idx, gridlib.GridCellChoiceEditor(STATUS_CHOICES, allowOthers=True))
 
     def _auto_stretch_columns(self):
@@ -1611,7 +1777,8 @@ class RequirementsEditor(wx.Frame):
         new_val = self.grid.GetCellValue(grid_r, c_idx)
 
         self.rows[data_idx]["values"][col_name] = new_val
-        self._style_cell(grid_r, c_idx, col_name, new_val, self._is_deleted_row(self.rows[data_idx]))
+        status = self.rows[data_idx]["values"].get("status", "").strip()
+        self._style_cell(grid_r, c_idx, col_name, new_val, self._is_deleted_row(self.rows[data_idx]), status)
         self._set_dirty(True)
         self._update_status_bar()
         if col_name in ("req_code", "title", "status"):
