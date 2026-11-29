@@ -659,6 +659,134 @@ def _build_requirements_pdf(
             document.add_field("Notes", notes)
 
 
+DOCUMENTATION = """pyreqs Documentation
+
+OVERVIEW
+pyreqs is a graphical editor for requirements stored as Markdown files in a
+git repository. Each requirement is one REQ_*.md file. Files that do not match
+REQ_*.md are ignored, so README.md and other notes are safe to keep alongside
+requirements.
+
+REPOSITORY FILE FORMAT
+Each requirement file starts with YAML front matter; everything after the
+closing --- delimiter is the notes body.
+
+---
+id: '1'
+req_code: REQ-001
+title: Bridge shall support VLAN-aware forwarding
+reference: IEEE 802.1Q-2022, Clause 6
+status: Active
+parents:
+  - REQ-002
+---
+
+Notes go here and may span multiple paragraphs.
+
+Parent links are written into each child requirement's "parents" list. Child
+links are derived automatically and are not duplicated in the files.
+
+OPENING OR CREATING REPOSITORIES
+- Open Repository... selects an existing git repository directory.
+- New Empty Repository... creates and initializes a new repository with a
+  README.md file.
+- Create IEEE 802.1Q Sample Repository... generates illustrative requirements
+  derived from IEEE 802.1Q-2022 topics. They are paraphrases, not normative
+  standard text.
+- Old REQ-001.md files are renamed to REQ_001.md when a repository is opened.
+
+EDITING REQUIREMENTS
+- The grid edits title, reference, status, and notes directly.
+- id, req_code, parents, and children are read-only in the grid.
+- Edit Text... opens a larger editor for title or notes.
+- Edit Parents... and Edit Children... manage the hierarchy. Cycles are
+  prevented.
+- Delete Selected sets the status to Deleted; the Markdown file is retained.
+- The hierarchy tree on the left stays in sync with grid selection.
+
+SAVING AND HISTORY
+- Save and Commit writes all requirement files and commits the changes in the
+  repository with the message "Update requirements from pyreqs".
+- There is no separate uncommitted save state: saving means committing.
+- Discard / Reload rereads the Markdown files from disk.
+- Switching repositories prompts to save or discard unsaved changes.
+
+STATUS COLORS
+Draft     - amber
+In Review - purple
+Active    - green
+Deferred  - yellow
+Deleted   - red
+Unknown   - neutral gray
+
+Colors are selected automatically for light or dark system themes. Grid rows
+use a subtle tint, status cells use a high-contrast pair, and tree labels use
+theme-appropriate text colors. PDF output uses print-friendly light colors.
+
+CSV AND PDF
+- Import CSV... adds requirements in memory; use Save and Commit to write them.
+- Export CSV... writes the currently visible rows and columns.
+- Generate PDF Document... creates a formatted PDF with a status summary and
+  one section per requirement.
+
+KEYBOARD SHORTCUTS
+Ctrl+O          Open repository
+Ctrl+N          New empty repository
+Ctrl+I          Import CSV
+Ctrl+Shift+E    Export CSV
+Ctrl+S          Save and commit
+Insert          Add row
+Ctrl+Shift+D    Duplicate row
+Ctrl+D          Delete selected requirement
+Ctrl+E          Edit text
+Ctrl+P          Edit parents
+Ctrl+Shift+P    Edit children
+Ctrl+R          Discard / reload
+Ctrl+T          Show/hide tree
+Ctrl+F          Focus filter
+F5              Discard / reload
+Esc             Cancel cell edit or clear filter
+F1              Show this documentation
+"""
+
+
+class DocumentationDialog(wx.Dialog):
+    def __init__(self, parent):
+        super().__init__(
+            parent,
+            title="pyreqs Documentation",
+            size=(820, 640),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        self.text_ctrl = wx.TextCtrl(
+            panel,
+            value=DOCUMENTATION,
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2 | wx.TE_WORDWRAP,
+        )
+        self.text_ctrl.SetFont(
+            wx.Font(10, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
+        )
+        sizer.Add(self.text_ctrl, 1, wx.EXPAND | wx.ALL, 10)
+        panel.SetSizer(sizer)
+
+        outer_sizer = wx.BoxSizer(wx.VERTICAL)
+        outer_sizer.Add(panel, 1, wx.EXPAND)
+        button_sizer = self.CreateButtonSizer(wx.CLOSE)
+        if button_sizer:
+            outer_sizer.Add(button_sizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.SetSizer(outer_sizer)
+
+        self.Bind(wx.EVT_BUTTON, self._on_close, id=wx.ID_CLOSE)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+
+    def _on_close(self, event):
+        self.Close()
+
+
 class MultiLineTextDialog(wx.Dialog):
     def __init__(self, parent, title: str, initial_text: str):
         super().__init__(
@@ -927,6 +1055,10 @@ class RequirementsEditor(wx.Frame):
         self.mi_clear_filter = view_menu.Append(wx.ID_ANY, "Clear Filter")
         menu_bar.Append(view_menu, "&View")
 
+        help_menu = wx.Menu()
+        self.mi_documentation = help_menu.Append(wx.ID_ANY, "Documentation...\tF1")
+        menu_bar.Append(help_menu, "&Help")
+
         self.SetMenuBar(menu_bar)
         self.mi_toggle_tree.Check(self.tree_visible)
 
@@ -948,6 +1080,7 @@ class RequirementsEditor(wx.Frame):
             (self.mi_collapse_tree, self.on_collapse_tree),
             (self.mi_focus_filter, self._focus_search),
             (self.mi_clear_filter, self._on_clear_filter),
+            (self.mi_documentation, self.on_show_documentation),
         )
         for item, handler in bindings:
             self.Bind(wx.EVT_MENU, handler, id=item.GetId())
@@ -984,6 +1117,8 @@ class RequirementsEditor(wx.Frame):
         accel_entries = [(wx.ACCEL_NORMAL, wx.WXK_ESCAPE, id_esc)]
         if getattr(self, "mi_reload", None):
             accel_entries.append((wx.ACCEL_NORMAL, wx.WXK_F5, self.mi_reload.GetId()))
+        if getattr(self, "mi_documentation", None):
+            accel_entries.append((wx.ACCEL_NORMAL, wx.WXK_F1, self.mi_documentation.GetId()))
         self.SetAcceleratorTable(wx.AcceleratorTable(accel_entries))
 
     def _set_controls_enabled(self, enabled: bool):
@@ -2212,6 +2347,11 @@ class RequirementsEditor(wx.Frame):
             )
         except OSError as e:
             wx.MessageBox(f"Failed to import CSV:\n{e}", "Import Error", wx.OK | wx.ICON_ERROR)
+
+    def on_show_documentation(self, event):
+        dialog = DocumentationDialog(self)
+        dialog.ShowModal()
+        dialog.Destroy()
 
     def _focus_search(self, event):
         if self.txt_search.IsEnabled():
