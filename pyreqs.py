@@ -2,10 +2,12 @@
 import csv
 import os
 import re
-import sqlite3
+import subprocess
 import sys
+
 import wx
 import wx.grid as gridlib
+import yaml
 
 
 STATUS_CHOICES = ["Draft", "In Review", "Active", "Deferred", "Deleted"]
@@ -48,6 +50,178 @@ IEEE8021Q_SAMPLE_PARENT_LINKS = [
     ("REQ-015", "REQ-001"),
     ("REQ-016", "REQ-001"),
 ]
+
+SUBMODULE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements")
+YAML_DELIMITER = "---"
+
+
+def _run_git(repo_path: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", repo_path, *args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _git_error(result: subprocess.CompletedProcess[str]) -> str:
+    return (result.stderr or result.stdout or "git command failed").strip()
+
+
+def _safe_filename(req_code: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", req_code.strip()).strip("._")
+    return f"{name or 'requirement'}.md"
+
+
+def _stringify(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_stringify(item) for item in value)
+    return str(value)
+
+
+def _split_front_matter(text: str) -> tuple[dict, str]:
+    """Return (metadata, notes) from YAML-front-matter Markdown."""
+    text = text.lstrip("\ufeff")
+    if not text.startswith(YAML_DELIMITER):
+        raise ValueError("missing YAML front matter")
+    lines = text.splitlines()
+    if lines[0].strip() != YAML_DELIMITER:
+        raise ValueError("invalid YAML front matter opening delimiter")
+    for index in range(1, len(lines)):
+        if lines[index].strip() == YAML_DELIMITER:
+            raw_meta = "\n".join(lines[1:index])
+            notes = "\n".join(lines[index + 1 :]).strip()
+            meta = yaml.safe_load(raw_meta) if raw_meta.strip() else {}
+            if meta is None:
+                meta = {}
+            if not isinstance(meta, dict):
+                raise ValueError("YAML front matter must be a mapping")
+            return meta, notes
+    raise ValueError("unterminated YAML front matter")
+
+
+def _is_requirement_file(path: str) -> bool:
+    """Return True only for Markdown files using the requirement front matter schema."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            meta, _ = _split_front_matter(handle.read())
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError):
+        return False
+    return "req_code" in meta
+
+
+def _load_markdown_rows(repo_path: str) -> tuple[list[dict], set[tuple[str, str]], list[str]]:
+    """Load requirements from Markdown files; return rows, parent links, and warnings."""
+    rows: list[dict] = []
+    parent_links: set[tuple[str, str]] = set()
+    warnings: list[str] = []
+    if not os.path.isdir(repo_path):
+        return rows, parent_links, warnings
+
+    for filename in sorted(os.listdir(repo_path)):
+        if not filename.lower().endswith(".md"):
+            continue
+        path = os.path.join(repo_path, filename)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                meta, notes = _split_front_matter(handle.read())
+            values = {key: _stringify(meta.get(key)) for key in RequirementsEditor.BASE_COLUMNS}
+            values["notes"] = notes
+            code = values.get("req_code", "").strip()
+            if not code:
+                raise ValueError("missing req_code")
+            rows.append({"rowid": None, "filename": filename, "values": values})
+            parents_meta = meta.get("parents") or []
+            if isinstance(parents_meta, str):
+                parents_meta = [part.strip() for part in parents_meta.split(",")]
+            for parent in parents_meta:
+                parent_code = _stringify(parent).strip()
+                if parent_code and parent_code != code:
+                    parent_links.add((code, parent_code))
+        except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
+            warnings.append(f"{filename}: {exc}")
+
+    rows.sort(
+        key=lambda row: (
+            row["values"].get("req_code", "").lower(),
+            row["values"].get("req_code", ""),
+        )
+    )
+    for row_number, row in enumerate(rows, start=1):
+        row["rowid"] = str(row_number)
+    return rows, parent_links, warnings
+
+
+def _write_markdown_rows(repo_path: str, rows: list[dict], parent_links: set[tuple[str, str]]) -> None:
+    """Replace all requirement Markdown files with the supplied in-memory rows."""
+    os.makedirs(repo_path, exist_ok=True)
+    used_names: set[str] = set()
+    desired_files: set[str] = set()
+
+    for row in rows:
+        values = row["values"]
+        code = values.get("req_code", "").strip()
+        proposed = row.get("filename") or _safe_filename(code)
+        if proposed.lower() in {name.lower() for name in used_names}:
+            proposed = _safe_filename(code)
+        index = 1
+        base, ext = os.path.splitext(proposed)
+        while proposed.lower() in {name.lower() for name in used_names}:
+            proposed = f"{base}_{index}{ext}"
+            index += 1
+        used_names.add(proposed)
+        desired_files.add(proposed)
+        row["filename"] = proposed
+
+        meta = {
+            "id": values.get("id", "").strip(),
+            "req_code": code,
+            "title": values.get("title", "").strip(),
+            "reference": values.get("reference", "").strip(),
+            "status": values.get("status", "").strip() or "Draft",
+            "parents": sorted(
+                {parent for (child, parent) in parent_links if child == code},
+                key=str.lower,
+            ),
+        }
+        notes = values.get("notes", "").strip()
+        body = (
+            f"{YAML_DELIMITER}\n"
+            f"{yaml.safe_dump(meta, sort_keys=False, allow_unicode=True, default_flow_style=False)}"
+            f"{YAML_DELIMITER}\n"
+        )
+        if notes:
+            body += f"\n{notes}\n"
+        with open(os.path.join(repo_path, proposed), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(body)
+
+    for filename in os.listdir(repo_path):
+        if not filename.lower().endswith(".md") or filename in desired_files:
+            continue
+        path = os.path.join(repo_path, filename)
+        if os.path.isfile(path) and _is_requirement_file(path):
+            os.remove(path)
+
+
+def _commit_markdown_changes(repo_path: str, message: str) -> tuple[bool, str]:
+    added = _run_git(repo_path, "add", "-A")
+    if added.returncode != 0:
+        return False, _git_error(added)
+    staged = _run_git(repo_path, "diff", "--cached", "--quiet")
+    if staged.returncode == 0:
+        return True, ""
+    if staged.returncode != 1:
+        return False, _git_error(staged)
+    committed = _run_git(repo_path, "commit", "-m", message)
+    if committed.returncode != 0:
+        return False, _git_error(committed)
+    return True, ""
 
 
 class MultiLineTextDialog(wx.Dialog):
@@ -150,21 +324,19 @@ class RelationEditorDialog(wx.Dialog):
 
 
 class RequirementsEditor(wx.Frame):
-    TABLE_NAME = "requirements"
-    REL_TABLE_NAME = "requirement_parents"
     BASE_COLUMNS = ["id", "req_code", "title", "reference", "status", "notes"]
     VIRTUAL_COLUMNS = ["parents", "children"]
     TREE_SASH_WIDTH = 360
 
-    def __init__(self, initial_db_path: str | None = None):
-        super().__init__(None, title="Requirements SQLite Editor", size=(1160, 620))
+    def __init__(self, initial_repo_path: str | None = None):
+        super().__init__(None, title="Requirements Markdown Editor", size=(1160, 620))
 
-        self.db_path: str | None = None
-        self.conn: sqlite3.Connection | None = None
+        self.repo_path: str | None = None
 
         # Each entry in self.rows is a dict:
         # {
-        #   "rowid": int | None,
+        #   "rowid": str | None,
+        #   "filename": str,
         #   "values": {col_name: str, ...},
         # }
         self.rows: list[dict] = []
@@ -195,8 +367,8 @@ class RequirementsEditor(wx.Frame):
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Centre()
 
-        if initial_db_path:
-            wx.CallAfter(self._connect_db, initial_db_path)
+        if initial_repo_path:
+            wx.CallAfter(self._open_repo, initial_repo_path)
 
     def _init_ui(self):
         panel = wx.Panel(self)
@@ -276,7 +448,7 @@ class RequirementsEditor(wx.Frame):
         # Two-pane Summary Status Bar
         self.CreateStatusBar(2)
         self.SetStatusWidths([180, -1])
-        self.SetStatusText("No database loaded", 0)
+        self.SetStatusText("No repository loaded", 0)
 
         self._set_controls_enabled(False)
 
@@ -285,14 +457,15 @@ class RequirementsEditor(wx.Frame):
         self.id_show_in_grid = wx.NewIdRef()
 
         file_menu = wx.Menu()
-        self.mi_open = file_menu.Append(wx.ID_ANY, "Open DB...\tCtrl+O")
-        self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty DB...\tCtrl+N")
-        self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create IEEE 802.1Q Sample DB...")
+        self.mi_open = file_menu.Append(wx.ID_ANY, "Open Repository...\tCtrl+O")
+        self.mi_open_submodule = file_menu.Append(wx.ID_ANY, "Open Bundled Submodule")
+        self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty Repository...\tCtrl+N")
+        self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create IEEE 802.1Q Sample Repository...")
         file_menu.AppendSeparator()
         self.mi_import_csv = file_menu.Append(wx.ID_ANY, "Import CSV...\tCtrl+I")
         self.mi_export_csv = file_menu.Append(wx.ID_ANY, "Export CSV...\tCtrl+Shift+E")
         file_menu.AppendSeparator()
-        self.mi_save = file_menu.Append(wx.ID_ANY, "Save Changes\tCtrl+S")
+        self.mi_save = file_menu.Append(wx.ID_ANY, "Save and Commit\tCtrl+S")
         menu_bar.Append(file_menu, "&File")
 
         edit_menu = wx.Menu()
@@ -322,9 +495,10 @@ class RequirementsEditor(wx.Frame):
         self.mi_toggle_tree.Check(self.tree_visible)
 
         bindings = (
-            (self.mi_open, self.on_open_database),
-            (self.mi_new_empty, self.on_create_empty_database),
-            (self.mi_create_sample, self.on_create_sample_database),
+            (self.mi_open, self.on_open_repository),
+            (self.mi_open_submodule, self.on_open_submodule),
+            (self.mi_new_empty, self.on_create_empty_repository),
+            (self.mi_create_sample, self.on_create_sample_repository),
             (self.mi_import_csv, self.on_import_csv),
             (self.mi_export_csv, self.on_export_csv),
             (self.mi_save, self.on_save_changes),
@@ -353,7 +527,7 @@ class RequirementsEditor(wx.Frame):
         )
         self.Bind(wx.EVT_MENU, self._on_show_in_grid, id=self.id_show_in_grid.GetId())
 
-        self.db_action_menu_items = (
+        self.repo_action_menu_items = (
             self.mi_import_csv,
             self.mi_export_csv,
             self.mi_save,
@@ -378,7 +552,7 @@ class RequirementsEditor(wx.Frame):
     def _set_controls_enabled(self, enabled: bool):
         for ctrl in (self.txt_search, self.choice_filter_col):
             ctrl.Enable(enabled)
-        for item in self.db_action_menu_items:
+        for item in self.repo_action_menu_items:
             item.Enable(enabled)
 
     # ------------------------------------------------------------------
@@ -402,7 +576,7 @@ class RequirementsEditor(wx.Frame):
             menu.Destroy()
 
     def _show_grid_context_menu(self, position):
-        enabled = self.conn is not None
+        enabled = self.repo_path is not None
         entries = (
             (self.mi_edit_text.GetId(), "Edit Text...", enabled),
             (self.mi_edit_parents.GetId(), "Edit Parents...", enabled),
@@ -416,7 +590,7 @@ class RequirementsEditor(wx.Frame):
         self._show_popup_menu(self.grid, position, entries)
 
     def _show_tree_context_menu(self, position):
-        enabled = self.conn is not None
+        enabled = self.repo_path is not None
         entries = (
             (self.id_show_in_grid.GetId(), "Show in Grid", enabled),
             None,
@@ -479,11 +653,11 @@ class RequirementsEditor(wx.Frame):
 
     def _set_dirty(self, dirty: bool):
         self.dirty = dirty
-        if self.db_path:
+        if self.repo_path:
             star = " *" if dirty else ""
-            self.SetTitle(f"Requirements SQLite Editor - {self.db_path}{star}")
+            self.SetTitle(f"Requirements Markdown Editor - {self.repo_path}{star}")
         else:
-            self.SetTitle("Requirements SQLite Editor")
+            self.SetTitle("Requirements Markdown Editor")
 
     def _confirm_discard_changes(self) -> bool:
         if not self.dirty:
@@ -503,229 +677,205 @@ class RequirementsEditor(wx.Frame):
             return True
         return False
 
-    def _ensure_schema(self, conn: sqlite3.Connection):
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS requirements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                req_code TEXT NOT NULL UNIQUE,
-                title TEXT NOT NULL,
-                reference TEXT,
-                status TEXT DEFAULT 'Draft',
-                notes TEXT
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS requirement_parents (
-                child_req_code TEXT NOT NULL,
-                parent_req_code TEXT NOT NULL,
-                PRIMARY KEY (child_req_code, parent_req_code),
-                CHECK (child_req_code <> parent_req_code)
-            )
-        """)
-        cursor.execute('PRAGMA table_info("requirements")')
-        if "reference" not in [row[1] for row in cursor.fetchall()]:
-            cursor.execute('ALTER TABLE "requirements" ADD COLUMN "reference" TEXT')
-        conn.commit()
-
-    def on_open_database(self, event):
+    def on_open_repository(self, event):
         if not self._confirm_discard_changes():
             return
-        with wx.FileDialog(
+        default_dir = self.repo_path or SUBMODULE_PATH
+        with wx.DirDialog(
             self,
-            "Open Existing SQLite Database",
-            wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
-            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+            "Open Requirements Repository",
+            defaultPath=default_dir,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
-            path = dlg.GetPath()
-            if not os.path.isfile(path):
-                wx.MessageBox(
-                    f"The database file does not exist:\n{path}",
-                    "File Not Found",
-                    wx.OK | wx.ICON_WARNING,
+            path = dlg.GetPath().strip()
+        if path:
+            self._open_repo(path)
+
+    def on_open_submodule(self, event):
+        if not self._confirm_discard_changes():
+            return
+        self._open_repo(SUBMODULE_PATH)
+
+    def on_create_empty_repository(self, event):
+        if not self._confirm_discard_changes():
+            return
+        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.path.dirname(SUBMODULE_PATH)
+        with wx.DirDialog(
+            self,
+            "Select Parent Directory for New Repository",
+            defaultPath=parent_dir,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            parent_dir = dlg.GetPath()
+        with wx.TextEntryDialog(
+            self,
+            "Repository directory name:",
+            "New Requirements Repository",
+            "requirements",
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            name = dlg.GetValue().strip()
+        if not name:
+            return
+        path = os.path.join(parent_dir, name)
+        if os.path.exists(path):
+            wx.MessageBox(
+                f"The directory already exists:\n{path}",
+                "Create Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return
+        if not self._initialize_repository(path):
+            return
+        self._open_repo(path)
+
+    def on_create_sample_repository(self, event):
+        if not self._confirm_discard_changes():
+            return
+        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.path.dirname(SUBMODULE_PATH)
+        with wx.DirDialog(
+            self,
+            "Select Parent Directory for Sample Repository",
+            defaultPath=parent_dir,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            parent_dir = dlg.GetPath()
+        with wx.TextEntryDialog(
+            self,
+            "Repository directory name:",
+            "IEEE 802.1Q Sample Repository",
+            "ieee8021q_2022_sample",
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            name = dlg.GetValue().strip()
+        if not name:
+            return
+
+        path = os.path.join(parent_dir, name)
+        if os.path.exists(path):
+            wx.MessageBox(
+                f"The directory already exists:\n{path}",
+                "Create Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return
+        if not self._initialize_repository(path):
+            return
+
+        rows = []
+        for row_number, (code, title, reference, status, notes) in enumerate(
+            IEEE8021Q_SAMPLE_REQUIREMENTS, start=1
+        ):
+            rows.append(
+                {
+                    "rowid": str(row_number),
+                    "filename": _safe_filename(code),
+                    "values": {
+                        "id": str(row_number),
+                        "req_code": code,
+                        "title": title,
+                        "reference": reference,
+                        "status": status,
+                        "notes": notes,
+                    },
+                }
+            )
+        self.repo_path = path
+        self.parent_links = set(IEEE8021Q_SAMPLE_PARENT_LINKS)
+        self.rows = rows
+        self._set_dirty(True)
+        if not self.save_changes():
+            self.repo_path = None
+            self.rows = []
+            self.parent_links = set()
+            self._set_dirty(False)
+            return
+        self._open_repo(path)
+
+    def _initialize_repository(self, path: str) -> bool:
+        try:
+            os.makedirs(path, exist_ok=False)
+            readme = os.path.join(path, "README.md")
+            with open(readme, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(
+                    "# Requirements\n\nEach requirement is stored as a Markdown file with YAML front matter.\n"
                 )
-                return
-            self._connect_db(path)
-
-    def on_create_empty_database(self, event):
-        if not self._confirm_discard_changes():
-            return
-
-        default_dir = os.path.dirname(os.path.abspath(self.db_path)) if self.db_path else ""
-        with wx.FileDialog(
-            self,
-            "Create New Empty Requirements Database",
-            defaultDir=default_dir,
-            defaultFile="requirements.db",
-            wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
-            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
-        ) as dlg:
-            if dlg.ShowModal() != wx.ID_OK:
-                return
-            path = dlg.GetPath().strip()
-
-        if not path:
-            return
-        if not os.path.splitext(path)[1]:
-            path += ".db"
-
-        if self._target_is_current_db(path):
-            wx.MessageBox(
-                "That database is currently open. Choose a different file name.",
-                "Choose Another File",
-                wx.OK | wx.ICON_WARNING,
-            )
-            return
-
-        self._create_empty_database_at(path)
-
-    def _target_is_current_db(self, path: str) -> bool:
-        return bool(self.db_path and os.path.abspath(path) == os.path.abspath(self.db_path))
-
-    def _create_empty_database_at(self, path: str) -> bool:
-        """Create a schema-only database at path and open it."""
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-            conn = sqlite3.connect(path)
-            try:
-                self._ensure_schema(conn)
-            finally:
-                conn.close()
-        except (OSError, sqlite3.Error) as e:
-            wx.MessageBox(f"Failed to create new database:\n{e}", "Create Error", wx.OK | wx.ICON_ERROR)
+        except OSError as exc:
+            wx.MessageBox(f"Failed to create repository:\n{exc}", "Create Error", wx.OK | wx.ICON_ERROR)
             return False
-        return self._connect_db(path)
 
-    def on_create_sample_database(self, event):
-        if not self._confirm_discard_changes():
-            return
-
-        default_dir = os.path.dirname(os.path.abspath(self.db_path)) if self.db_path else ""
-        with wx.FileDialog(
-            self,
-            "Create IEEE 802.1Q Sample Requirements Database",
-            defaultDir=default_dir,
-            defaultFile="ieee8021q_2022_sample.db",
-            wildcard="SQLite Files (*.db;*.sqlite;*.sqlite3)|*.db;*.sqlite;*.sqlite3|All Files (*.*)|*.*",
-            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
-        ) as dlg:
-            if dlg.ShowModal() != wx.ID_OK:
-                return
-            path = dlg.GetPath().strip()
-
-        if not path:
-            return
-        if not os.path.splitext(path)[1]:
-            path += ".db"
-
-        if self._target_is_current_db(path):
+        initialized = _run_git(path, "init", "-q", "-b", "main")
+        if initialized.returncode != 0:
             wx.MessageBox(
-                "That database is currently open. Choose a different file name.",
-                "Choose Another File",
-                wx.OK | wx.ICON_WARNING,
+                f"Failed to initialize git repository:\n{_git_error(initialized)}",
+                "Create Error",
+                wx.OK | wx.ICON_ERROR,
             )
-            return
-
-        if not self._create_empty_database_at(path):
-            return
-        self._populate_ieee8021q_sample()
-
-    def _populate_ieee8021q_sample(self):
-        try:
-            cursor = self.conn.cursor()
-            cursor.executemany(
-                """
-                INSERT INTO requirements (req_code, title, reference, status, notes)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                IEEE8021Q_SAMPLE_REQUIREMENTS,
-            )
-            cursor.executemany(
-                """
-                INSERT INTO requirement_parents (child_req_code, parent_req_code)
-                VALUES (?, ?)
-                """,
-                IEEE8021Q_SAMPLE_PARENT_LINKS,
-            )
-            self.conn.commit()
-            self.load_requirements()
-        except sqlite3.Error as e:
-            self.conn.rollback()
-            wx.MessageBox(f"Failed to create sample DB:\n{e}", "Database Error", wx.OK | wx.ICON_ERROR)
-
-    def _connect_db(self, path: str) -> bool:
-        if self.conn:
-            self.conn.close()
-            self.conn = None
-
-        try:
-            conn = sqlite3.connect(path)
-            self._ensure_schema(conn)
-            self.conn = conn
-            self.db_path = path
-            self.sort_col_idx = None
-            self.sort_ascending = True
-            self._tree_has_been_populated = False
-            self._set_controls_enabled(True)
-            self.load_requirements()
-            return True
-        except sqlite3.Error as e:
-            wx.MessageBox(f"Could not open database:\n{e}", "Connection Error", wx.OK | wx.ICON_ERROR)
             return False
+        ok, error = _commit_markdown_changes(path, "Initialize requirements repository")
+        if not ok:
+            wx.MessageBox(f"Failed to commit new repository:\n{error}", "Create Error", wx.OK | wx.ICON_ERROR)
+            return False
+        return True
+
+    def _open_repo(self, path: str) -> bool:
+        path = os.path.abspath(path)
+        git_check = _run_git(path, "rev-parse", "--git-dir")
+        if not os.path.isdir(path) or git_check.returncode != 0:
+            wx.MessageBox(
+                f"The directory is not a git repository:\n{path}",
+                "Open Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return False
+
+        self.repo_path = path
+        self.sort_col_idx = None
+        self.sort_ascending = True
+        self._tree_has_been_populated = False
+        self._set_controls_enabled(True)
+        self.load_requirements()
+        return True
 
     def load_requirements(self):
-        if not self.conn:
+        if not self.repo_path:
             return
 
         if self.grid.IsCellEditControlShown():
             self.grid.SaveEditControlValue()
             self.grid.HideCellEditControl()
 
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute(f'PRAGMA table_info("{self.TABLE_NAME}")')
-            col_info = cursor.fetchall()
-            db_names = [col[1] for col in col_info if col[1] != "priority"]
-            self.db_columns = [c for c in self.BASE_COLUMNS if c in db_names]
-            self.db_columns += [c for c in db_names if c not in self.db_columns]
-            self.display_columns = list(self.db_columns) + list(self.VIRTUAL_COLUMNS)
+        rows, parent_links, warnings = _load_markdown_rows(self.repo_path)
+        self.rows = rows
+        self.parent_links = parent_links
+        self.db_columns = list(self.BASE_COLUMNS)
+        self.display_columns = list(self.db_columns) + list(self.VIRTUAL_COLUMNS)
 
-            col_list = ", ".join([f'"{c}"' for c in self.db_columns])
-            cursor.execute(f'SELECT rowid, {col_list} FROM "{self.TABLE_NAME}"')
-            raw_rows = cursor.fetchall()
+        prev_choice = self.choice_filter_col.GetStringSelection()
+        filter_items = ["All Columns"] + self.display_columns
+        self.choice_filter_col.Clear()
+        self.choice_filter_col.AppendItems(filter_items)
+        if prev_choice in filter_items:
+            self.choice_filter_col.SetStringSelection(prev_choice)
+        else:
+            self.choice_filter_col.SetSelection(0)
 
-            self.rows = []
-            for r in raw_rows:
-                rowid = r[0]
-                vals = {}
-                for idx, col_name in enumerate(self.db_columns):
-                    v = r[idx + 1]
-                    vals[col_name] = "" if v is None else str(v)
-                self.rows.append({"rowid": rowid, "values": vals})
-
-            cursor.execute(
-                f'SELECT child_req_code, parent_req_code FROM "{self.REL_TABLE_NAME}"'
+        self._set_dirty(False)
+        self._refresh_grid_view()
+        if warnings:
+            wx.MessageBox(
+                "Some Markdown files were skipped:\n\n" + "\n".join(warnings),
+                "Load Warnings",
+                wx.OK | wx.ICON_WARNING,
             )
-            self.parent_links = {(row[0], row[1]) for row in cursor.fetchall() if row[0] and row[1]}
-
-            # Update filter column dropdown
-            prev_choice = self.choice_filter_col.GetStringSelection()
-            filter_items = ["All Columns"] + self.display_columns
-            self.choice_filter_col.Clear()
-            self.choice_filter_col.AppendItems(filter_items)
-            if prev_choice in filter_items:
-                self.choice_filter_col.SetStringSelection(prev_choice)
-            else:
-                self.choice_filter_col.SetSelection(0)
-
-            self._set_dirty(False)
-            self._refresh_grid_view()
-        except sqlite3.Error as e:
-            wx.MessageBox(f"Failed to load requirements:\n{e}", "Load Error", wx.OK | wx.ICON_ERROR)
 
     def _get_parents_for(self, req_code: str) -> list[str]:
         if not req_code:
@@ -914,7 +1064,7 @@ class RequirementsEditor(wx.Frame):
             covered: set[str] = set()
 
             def add_node(parent_item, code: str, path: set[str]):
-                # Guard against cycles in databases edited outside this app.
+                # Guard against cycles in repositories edited outside this app.
                 if code in path:
                     return
                 data_idx = code_to_index[code]
@@ -1211,7 +1361,7 @@ class RequirementsEditor(wx.Frame):
         event.Skip()
 
     def on_add_row(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         next_code = self._generate_next_req_code()
         vals = {c: "" for c in self.db_columns}
@@ -1219,7 +1369,13 @@ class RequirementsEditor(wx.Frame):
         if "status" in vals:
             vals["status"] = "Draft"
 
-        self.rows.append({"rowid": None, "values": vals})
+        self.rows.append(
+            {
+                "rowid": None,
+                "filename": _safe_filename(vals.get("req_code", "")),
+                "values": vals,
+            }
+        )
         self._set_dirty(True)
         self._refresh_grid_view()
 
@@ -1231,7 +1387,7 @@ class RequirementsEditor(wx.Frame):
             self.grid.SetGridCursor(grid_r, title_col)
 
     def on_duplicate_row(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         data_idx = self._get_selected_data_index()
         if data_idx is None:
@@ -1245,7 +1401,13 @@ class RequirementsEditor(wx.Frame):
             vals["id"] = ""
         vals["req_code"] = next_code
 
-        self.rows.append({"rowid": None, "values": vals})
+        self.rows.append(
+            {
+                "rowid": None,
+                "filename": _safe_filename(vals.get("req_code", "")),
+                "values": vals,
+            }
+        )
         self._set_dirty(True)
         self._refresh_grid_view()
 
@@ -1257,7 +1419,7 @@ class RequirementsEditor(wx.Frame):
             self.grid.SetGridCursor(grid_r, title_col)
 
     def on_delete_row(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         data_idx = self._get_selected_data_index()
         if data_idx is None:
@@ -1273,7 +1435,7 @@ class RequirementsEditor(wx.Frame):
             self._refresh_grid_view()
 
     def on_edit_text(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         data_idx = self._get_selected_data_index()
         if data_idx is None:
@@ -1314,7 +1476,7 @@ class RequirementsEditor(wx.Frame):
         return False
 
     def on_edit_relations(self, mode: str):
-        if not self.conn:
+        if not self.repo_path:
             return
         if self.grid.IsCellEditControlShown():
             self.grid.SaveEditControlValue()
@@ -1383,11 +1545,11 @@ class RequirementsEditor(wx.Frame):
         dlg.Destroy()
 
     def on_reload(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         if self.dirty:
             res = wx.MessageBox(
-                "Discard all unsaved changes and reload from database?",
+                "Discard all unsaved changes and reload from the repository?",
                 "Confirm Reload",
                 wx.YES_NO | wx.ICON_WARNING,
             )
@@ -1399,7 +1561,7 @@ class RequirementsEditor(wx.Frame):
         self.save_changes()
 
     def save_changes(self) -> bool:
-        if not self.conn:
+        if not self.repo_path:
             return False
 
         if self.grid.IsCellEditControlShown():
@@ -1425,63 +1587,28 @@ class RequirementsEditor(wx.Frame):
             seen_codes.add(key)
             valid_codes.add(code)
 
-        cursor = self.conn.cursor()
+        clean_links = {
+            (child, parent)
+            for (child, parent) in self.parent_links
+            if child in valid_codes and parent in valid_codes and child != parent
+        }
         try:
-            # Remove deleted rows
-            existing_rowids = {r["rowid"] for r in self.rows if r["rowid"] is not None}
-            cursor.execute(f'SELECT rowid FROM "{self.TABLE_NAME}"')
-            db_rowids = {row[0] for row in cursor.fetchall()}
-            for del_rowid in db_rowids - existing_rowids:
-                cursor.execute(f'DELETE FROM "{self.TABLE_NAME}" WHERE rowid = ?', (del_rowid,))
-
-            editable_cols = [c for c in self.db_columns if c != "id"]
-            for r in self.rows:
-                rowid = r["rowid"]
-                vals = []
-                for c in editable_cols:
-                    v = r["values"].get(c, "")
-                    if c in ("req_code", "title"):
-                        v = v.strip()
-                    vals.append(None if v == "" else v)
-
-                if rowid is None:
-                    cols_str = ", ".join([f'"{c}"' for c in editable_cols])
-                    placeholders = ", ".join(["?"] * len(editable_cols))
-                    cursor.execute(
-                        f'INSERT INTO "{self.TABLE_NAME}" ({cols_str}) VALUES ({placeholders})',
-                        vals,
-                    )
-                    r["rowid"] = cursor.lastrowid
-                else:
-                    set_clause = ", ".join([f'"{c}" = ?' for c in editable_cols])
-                    cursor.execute(
-                        f'UPDATE "{self.TABLE_NAME}" SET {set_clause} WHERE rowid = ?',
-                        vals + [rowid],
-                    )
-
-            # Sync requirement_parents table
-            cursor.execute(f'DELETE FROM "{self.REL_TABLE_NAME}"')
-            clean_links = sorted(
-                (c, p)
-                for (c, p) in self.parent_links
-                if c in valid_codes and p in valid_codes and c != p
-            )
-            if clean_links:
-                cursor.executemany(
-                    f'INSERT INTO "{self.REL_TABLE_NAME}" (child_req_code, parent_req_code) VALUES (?, ?)',
-                    clean_links,
-                )
-
-            self.conn.commit()
-            self.load_requirements()
-            return True
-        except sqlite3.Error as e:
-            self.conn.rollback()
-            wx.MessageBox(f"Failed to save changes:\n{e}", "Save Error", wx.OK | wx.ICON_ERROR)
+            _write_markdown_rows(self.repo_path, self.rows, clean_links)
+        except OSError as exc:
+            wx.MessageBox(f"Failed to write Markdown files:\n{exc}", "Save Error", wx.OK | wx.ICON_ERROR)
             return False
 
+        ok, error = _commit_markdown_changes(self.repo_path, "Update requirements from pyreqs")
+        if not ok:
+            wx.MessageBox(f"Failed to commit changes:\n{error}", "Save Error", wx.OK | wx.ICON_ERROR)
+            return False
+
+        self.parent_links = clean_links
+        self.load_requirements()
+        return True
+
     def on_export_csv(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         if self.grid.IsCellEditControlShown():
             self.grid.SaveEditControlValue()
@@ -1510,7 +1637,7 @@ class RequirementsEditor(wx.Frame):
             wx.MessageBox(f"Failed to export CSV:\n{e}", "Export Error", wx.OK | wx.ICON_ERROR)
 
     def on_import_csv(self, event):
-        if not self.conn:
+        if not self.repo_path:
             return
         if not self._confirm_discard_changes():
             return
@@ -1541,7 +1668,6 @@ class RequirementsEditor(wx.Frame):
             skipped_count = 0
             pending_parent_links: list[tuple[str, str]] = []
 
-            cursor = self.conn.cursor()
             for raw in data_rows:
                 if not any(cell.strip() for cell in raw):
                     continue
@@ -1562,17 +1688,18 @@ class RequirementsEditor(wx.Frame):
                     skipped_count += 1
                     continue
 
-                title = row_map.get("title", "").strip() or f"Imported {code}"
-                reference = row_map.get("reference", "").strip() or None
-                status = row_map.get("status", "").strip() or "Draft"
-                notes = row_map.get("notes", "").strip() or None
-
-                cursor.execute(
-                    """
-                    INSERT INTO requirements (req_code, title, reference, status, notes)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (code, title, reference, status, notes),
+                vals = {col: "" for col in self.db_columns}
+                vals["req_code"] = code
+                vals["title"] = row_map.get("title", "").strip() or f"Imported {code}"
+                vals["reference"] = row_map.get("reference", "").strip()
+                vals["status"] = row_map.get("status", "").strip() or "Draft"
+                vals["notes"] = row_map.get("notes", "").strip()
+                self.rows.append(
+                    {
+                        "rowid": None,
+                        "filename": _safe_filename(code),
+                        "values": vals,
+                    }
                 )
                 existing_codes.add(code.lower())
                 imported_count += 1
@@ -1586,20 +1713,17 @@ class RequirementsEditor(wx.Frame):
 
             for c_code, p_code in pending_parent_links:
                 if p_code.lower() in existing_codes:
-                    cursor.execute(
-                        f'INSERT OR IGNORE INTO "{self.REL_TABLE_NAME}" (child_req_code, parent_req_code) VALUES (?, ?)',
-                        (c_code, p_code),
-                    )
+                    self.parent_links.add((c_code, p_code))
 
-            self.conn.commit()
-            self.load_requirements()
+            self._set_dirty(True)
+            self._refresh_grid_view()
             wx.MessageBox(
-                f"Imported {imported_count} requirement(s). Skipped {skipped_count} duplicate(s).",
+                f"Imported {imported_count} requirement(s) into memory. "
+                f"Skipped {skipped_count} duplicate(s). Use Save and Commit to write files.",
                 "Import Complete",
                 wx.OK | wx.ICON_INFORMATION,
             )
-        except (OSError, sqlite3.Error) as e:
-            self.conn.rollback()
+        except OSError as e:
             wx.MessageBox(f"Failed to import CSV:\n{e}", "Import Error", wx.OK | wx.ICON_ERROR)
 
     def _focus_search(self, event):
@@ -1622,14 +1746,12 @@ class RequirementsEditor(wx.Frame):
         if event.CanVeto() and not self._confirm_discard_changes():
             event.Veto()
             return
-        if self.conn:
-            self.conn.close()
         event.Skip()
 
 
 if __name__ == "__main__":
     app = wx.App(False)
-    db_arg = sys.argv[1] if len(sys.argv) > 1 else None
-    frame = RequirementsEditor(initial_db_path=db_arg)
+    repo_arg = sys.argv[1] if len(sys.argv) > 1 else SUBMODULE_PATH
+    frame = RequirementsEditor(initial_repo_path=repo_arg)
     frame.Show()
     app.MainLoop()
