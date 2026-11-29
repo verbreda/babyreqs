@@ -52,6 +52,7 @@ IEEE8021Q_SAMPLE_PARENT_LINKS = [
 ]
 
 YAML_DELIMITER = "---"
+REQUIREMENT_FILE_PREFIX = "REQ_"
 
 
 def _run_git(repo_path: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -67,9 +68,23 @@ def _git_error(result: subprocess.CompletedProcess[str]) -> str:
     return (result.stderr or result.stdout or "git command failed").strip()
 
 
-def _safe_filename(req_code: str) -> str:
-    name = re.sub(r"[^A-Za-z0-9._-]+", "_", req_code.strip()).strip("._")
-    return f"{name or 'requirement'}.md"
+def _requirement_filename(req_code: str) -> str:
+    """Build a filename that always matches REQ_*.md."""
+    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", req_code.strip()).replace("-", "_").strip("._")
+    if sanitized[:4].upper() == REQUIREMENT_FILE_PREFIX:
+        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[4:]}"
+    elif (
+        sanitized[:3].upper() == "REQ"
+        and (len(sanitized) == 3 or sanitized[3].isdigit())
+    ):
+        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[3:].lstrip('_')}"
+    else:
+        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized}" if sanitized else f"{REQUIREMENT_FILE_PREFIX}requirement"
+    return f"{stem}.md"
+
+
+def _is_requirement_filename(filename: str) -> bool:
+    return filename.startswith(REQUIREMENT_FILE_PREFIX) and filename.endswith(".md")
 
 
 def _stringify(value) -> str:
@@ -113,6 +128,27 @@ def _is_requirement_file(path: str) -> bool:
     return "req_code" in meta
 
 
+def _migrate_legacy_requirement_filenames(repo_path: str) -> None:
+    """Rename REQ-001.md requirement files to REQ_001.md."""
+    if not os.path.isdir(repo_path):
+        return
+    for filename in sorted(os.listdir(repo_path)):
+        if not filename.startswith("REQ-") or not filename.endswith(".md"):
+            continue
+        source = os.path.join(repo_path, filename)
+        if not os.path.isfile(source) or not _is_requirement_file(source):
+            continue
+        target_name = f"{REQUIREMENT_FILE_PREFIX}{filename[len('REQ-'):]}"
+        target = os.path.join(repo_path, target_name)
+        suffix = 1
+        while os.path.exists(target):
+            base, ext = os.path.splitext(target_name)
+            target_name = f"{base}_{suffix}{ext}"
+            target = os.path.join(repo_path, target_name)
+            suffix += 1
+        os.replace(source, target)
+
+
 def _load_markdown_rows(repo_path: str) -> tuple[list[dict], set[tuple[str, str]], list[str]]:
     """Load requirements from Markdown files; return rows, parent links, and warnings."""
     rows: list[dict] = []
@@ -122,7 +158,7 @@ def _load_markdown_rows(repo_path: str) -> tuple[list[dict], set[tuple[str, str]
         return rows, parent_links, warnings
 
     for filename in sorted(os.listdir(repo_path)):
-        if not filename.lower().endswith(".md"):
+        if not _is_requirement_filename(filename):
             continue
         path = os.path.join(repo_path, filename)
         if not os.path.isfile(path):
@@ -166,9 +202,11 @@ def _write_markdown_rows(repo_path: str, rows: list[dict], parent_links: set[tup
     for row in rows:
         values = row["values"]
         code = values.get("req_code", "").strip()
-        proposed = row.get("filename") or _safe_filename(code)
+        proposed = row.get("filename") or _requirement_filename(code)
+        if not _is_requirement_filename(proposed):
+            proposed = _requirement_filename(code)
         if proposed.lower() in {name.lower() for name in used_names}:
-            proposed = _safe_filename(code)
+            proposed = _requirement_filename(code)
         index = 1
         base, ext = os.path.splitext(proposed)
         while proposed.lower() in {name.lower() for name in used_names}:
@@ -201,10 +239,10 @@ def _write_markdown_rows(repo_path: str, rows: list[dict], parent_links: set[tup
             handle.write(body)
 
     for filename in os.listdir(repo_path):
-        if not filename.lower().endswith(".md") or filename in desired_files:
+        if not _is_requirement_filename(filename) or filename in desired_files:
             continue
         path = os.path.join(repo_path, filename)
-        if os.path.isfile(path) and _is_requirement_file(path):
+        if os.path.isfile(path):
             os.remove(path)
 
 
@@ -769,7 +807,7 @@ class RequirementsEditor(wx.Frame):
             rows.append(
                 {
                     "rowid": str(row_number),
-                    "filename": _safe_filename(code),
+                    "filename": _requirement_filename(code),
                     "values": {
                         "id": str(row_number),
                         "req_code": code,
@@ -828,6 +866,8 @@ class RequirementsEditor(wx.Frame):
                 wx.OK | wx.ICON_ERROR,
             )
             return False
+
+        _migrate_legacy_requirement_filenames(path)
 
         self.repo_path = path
         self.sort_col_idx = None
@@ -1364,7 +1404,7 @@ class RequirementsEditor(wx.Frame):
         self.rows.append(
             {
                 "rowid": None,
-                "filename": _safe_filename(vals.get("req_code", "")),
+                "filename": _requirement_filename(vals.get("req_code", "")),
                 "values": vals,
             }
         )
@@ -1396,7 +1436,7 @@ class RequirementsEditor(wx.Frame):
         self.rows.append(
             {
                 "rowid": None,
-                "filename": _safe_filename(vals.get("req_code", "")),
+                "filename": _requirement_filename(vals.get("req_code", "")),
                 "values": vals,
             }
         )
@@ -1689,7 +1729,7 @@ class RequirementsEditor(wx.Frame):
                 self.rows.append(
                     {
                         "rowid": None,
-                        "filename": _safe_filename(code),
+                        "filename": _requirement_filename(code),
                         "values": vals,
                     }
                 )
