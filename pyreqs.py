@@ -51,7 +51,6 @@ IEEE8021Q_SAMPLE_PARENT_LINKS = [
     ("REQ-016", "REQ-001"),
 ]
 
-SUBMODULE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements")
 YAML_DELIMITER = "---"
 
 
@@ -458,7 +457,6 @@ class RequirementsEditor(wx.Frame):
 
         file_menu = wx.Menu()
         self.mi_open = file_menu.Append(wx.ID_ANY, "Open Repository...\tCtrl+O")
-        self.mi_open_submodule = file_menu.Append(wx.ID_ANY, "Open Bundled Submodule")
         self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty Repository...\tCtrl+N")
         self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create IEEE 802.1Q Sample Repository...")
         file_menu.AppendSeparator()
@@ -496,7 +494,6 @@ class RequirementsEditor(wx.Frame):
 
         bindings = (
             (self.mi_open, self.on_open_repository),
-            (self.mi_open_submodule, self.on_open_submodule),
             (self.mi_new_empty, self.on_create_empty_repository),
             (self.mi_create_sample, self.on_create_sample_repository),
             (self.mi_import_csv, self.on_import_csv),
@@ -680,7 +677,7 @@ class RequirementsEditor(wx.Frame):
     def on_open_repository(self, event):
         if not self._confirm_discard_changes():
             return
-        default_dir = self.repo_path or SUBMODULE_PATH
+        default_dir = self.repo_path or os.getcwd()
         with wx.DirDialog(
             self,
             "Open Requirements Repository",
@@ -693,15 +690,10 @@ class RequirementsEditor(wx.Frame):
         if path:
             self._open_repo(path)
 
-    def on_open_submodule(self, event):
-        if not self._confirm_discard_changes():
-            return
-        self._open_repo(SUBMODULE_PATH)
-
     def on_create_empty_repository(self, event):
         if not self._confirm_discard_changes():
             return
-        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.path.dirname(SUBMODULE_PATH)
+        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.getcwd()
         with wx.DirDialog(
             self,
             "Select Parent Directory for New Repository",
@@ -737,7 +729,7 @@ class RequirementsEditor(wx.Frame):
     def on_create_sample_repository(self, event):
         if not self._confirm_discard_changes():
             return
-        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.path.dirname(SUBMODULE_PATH)
+        parent_dir = os.path.dirname(self.repo_path) if self.repo_path else os.getcwd()
         with wx.DirDialog(
             self,
             "Select Parent Directory for Sample Repository",
@@ -1751,7 +1743,7 @@ class RequirementsEditor(wx.Frame):
 
 if __name__ == "__main__":
     app = wx.App(False)
-    repo_arg = sys.argv[1] if len(sys.argv) > 1 else SUBMODULE_PATH
+    repo_arg = sys.argv[1] if len(sys.argv) > 1 else None
     frame = RequirementsEditor(initial_repo_path=repo_arg)
     frame.Show()
     app.MainLoop()
