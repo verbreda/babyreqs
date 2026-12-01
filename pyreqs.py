@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
+"""pyreqs graphical requirements editor.
+
+The GUI depends on wxPython; headless commands should use ``pyreqs_cli`` and
+the ``pyreqs_core`` package instead.
+"""
+
 from __future__ import annotations
 
 import csv
 import hashlib
-import html
-import io
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
-from datetime import datetime
-
+import zlib
+from collections import OrderedDict
 
 MIN_PYTHON = (3, 9)
 REQUIRED_PYTHON_PACKAGES = {
@@ -26,9 +27,7 @@ def _runtime_check() -> None:
     if sys.version_info < MIN_PYTHON:
         current = ".".join(str(part) for part in sys.version_info[:3])
         required = ".".join(str(part) for part in MIN_PYTHON)
-        sys.stderr.write(
-            f"pyreqs requires Python {required}+ (found {current}).\n"
-        )
+        sys.stderr.write(f"pyreqs requires Python {required}+ (found {current}).\n")
         raise SystemExit(1)
 
     missing = []
@@ -47,10 +46,10 @@ def _runtime_check() -> None:
         )
         raise SystemExit(1)
 
+    import shutil
+
     if shutil.which("git") is None:
-        sys.stderr.write(
-            "pyreqs requires git to be installed and available on PATH.\n"
-        )
+        sys.stderr.write("pyreqs requires git to be installed and available on PATH.\n")
         raise SystemExit(1)
 
 
@@ -59,66 +58,33 @@ _runtime_check()
 import wx
 import wx.grid as gridlib
 import wx.html
-import yaml
 
-try:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib.mathtext import math_to_image as _math_to_image
-except Exception:  # pragma: no cover - optional rendering dependency
-    _math_to_image = None
-
-
-STATUS_CHOICES = ["Draft", "In Review", "Active", "Deferred", "Deleted"]
-
-# Status color palette (light theme).
-STATUS_COLOURS = {
-    "Draft": {
-        "row": "#FFF8E6",
-        "status_bg": "#FFE0B2",
-        "status_fg": "#6D3B00",
-        "tree": "#8A4B00",
-    },
-    "In Review": {
-        "row": "#F6EFFF",
-        "status_bg": "#E1D5F5",
-        "status_fg": "#4A2570",
-        "tree": "#6A3D9A",
-    },
-    "Active": {
-        "row": "#EAF6EE",
-        "status_bg": "#CDEBD5",
-        "status_fg": "#14532D",
-        "tree": "#1B7F3A",
-    },
-    "Deferred": {
-        "row": "#FFF9DB",
-        "status_bg": "#FFF0A8",
-        "status_fg": "#6B5300",
-        "tree": "#8A6D00",
-    },
-    "Deleted": {
-        "row": "#FDECEA",
-        "status_bg": "#F8D2CE",
-        "status_fg": "#8C1D18",
-        "tree": "#B3261E",
-    },
-    "Unknown": {
-        "row": "#FFFFFF",
-        "status_bg": "#EDEDED",
-        "status_fg": "#333333",
-        "tree": "#555555",
-    },
-}
-
-
-def _status_colour_spec(status: str) -> dict[str, str]:
-    normalized = next(
-        (choice for choice in STATUS_CHOICES if choice.lower() == status.strip().lower()),
-        "Unknown",
-    )
-    return STATUS_COLOURS[normalized]
+from pyreqs_core import (
+    BASE_COLUMNS,
+    DEMO_SAMPLE_PARENT_LINKS,
+    DEMO_SAMPLE_REQUIREMENTS,
+    DOCUMENTATION,
+    STATUS_CHOICES,
+    STATUS_COLOURS,
+    RequirementWriteTransaction,
+    _build_requirements_pdf,
+    _build_write_plan,
+    _commit_requirement_changes,
+    _git_error,
+    _initialize_repository,
+    _is_git_repository,
+    _load_requirement_rows,
+    _markdown_to_plain,
+    _migrate_legacy_requirement_filenames,
+    _plan_legacy_migrations,
+    _render_markdown_html,
+    _requirement_filename,
+    _run_git,
+    _status_colour_spec,
+    _validate_rows,
+    _PdfDocument,
+    plantuml_status,
+)
 
 
 def _as_wx_colour(hex_value: str) -> wx.Colour:
@@ -127,917 +93,6 @@ def _as_wx_colour(hex_value: str) -> wx.Colour:
         int(hex_value[3:5], 16),
         int(hex_value[5:7], 16),
     )
-
-# Demonstration dataset showcasing pyreqs features: hierarchy, statuses,
-# Markdown/rationale, math formulas, and custom columns.
-DEMO_SAMPLE_REQUIREMENTS = [
-    {
-        "id": "REQ-001",
-        "title": "**Mission Control** system overview",
-        "reference": "Concept of Operations, §1",
-        "status": "Active",
-        "rationale": "Provides the top-level scope for the demo.\n\n- Defines system boundaries\n- Anchors child requirements",
-        "notes": "This sample demonstrates *Markdown*, hierarchy, custom columns, and math.\n\nInline math: $T_{orbit}=90\\,min$",
-        "owner": "Systems",
-        "priority": "High",
-        "verification": "Review",
-    },
-    {
-        "id": "REQ-002",
-        "title": "Telemetry ingestion shall support **burst** data",
-        "reference": "ICD-TM-02, §3.1",
-        "status": "Active",
-        "rationale": "Ground operators need near-real-time visibility during maneuvers.",
-        "notes": "Throughput target:\n\n$$R_{min} = 5 \\times 10^6\\,\\mathrm{bits/s}$$\n\n- Supports CCSDS frames\n- Includes backpressure handling",
-        "owner": "Telemetry",
-        "priority": "High",
-        "verification": "Test",
-    },
-    {
-        "id": "REQ-003",
-        "title": "Command uplink shall require authentication",
-        "reference": "SEC-01, §2.4",
-        "status": "In Review",
-        "rationale": "Prevents unauthorized command execution.\n\n> Security is a launch blocker.",
-        "notes": "Planned controls:\n1. Mutual authentication\n2. Command sequence counter\n3. Audit logging",
-        "owner": "Security",
-        "priority": "Critical",
-        "verification": "Analysis",
-    },
-    {
-        "id": "REQ-004",
-        "title": "Operator UI shall display `live` alarm status",
-        "reference": "UI-SPEC-07, §4",
-        "status": "Draft",
-        "rationale": "Operators must detect off-nominal conditions quickly.",
-        "notes": "UI should show:\n- Alarm severity\n- Timestamp\n- Acknowledgement state\n\nColor coding follows status conventions.",
-        "owner": "UX",
-        "priority": "Medium",
-        "verification": "Demo",
-    },
-    {
-        "id": "REQ-005",
-        "title": "Data archive retention policy",
-        "reference": "OPS-RET-03",
-        "status": "Deferred",
-        "rationale": "Retention duration depends on mission phase and storage cost.\n\nCost model: $$C = k \\cdot V$$",
-        "notes": "Deferred pending storage vendor selection.",
-        "owner": "Operations",
-        "priority": "Low",
-        "verification": "Inspection",
-    },
-    {
-        "id": "REQ-006",
-        "title": "Legacy CSV import mode *(deprecated)*",
-        "reference": "MIG-CSV-01",
-        "status": "Deleted",
-        "rationale": "Replaced by validated import workflow.",
-        "notes": "Kept as a deleted record for audit/history demonstration.",
-        "owner": "Data",
-        "priority": "Low",
-        "verification": "N/A",
-    },
-]
-
-DEMO_SAMPLE_PARENT_LINKS = [
-    ("REQ-002", "REQ-001"),
-    ("REQ-003", "REQ-001"),
-    ("REQ-004", "REQ-001"),
-    ("REQ-005", "REQ-002"),
-    ("REQ-006", "REQ-002"),
-]
-
-REQUIREMENT_FILE_PREFIX = "REQ_"
-
-
-def _run_git(repo_path: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", repo_path, *args],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-
-
-def _git_error(result: subprocess.CompletedProcess[str]) -> str:
-    return (result.stderr or result.stdout or "git command failed").strip()
-
-
-def _requirement_filename(req_id: str) -> str:
-    """Build a filename that always matches REQ_*.yaml."""
-    sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", req_id.strip()).replace("-", "_").strip("._")
-    if sanitized[:4].upper() == REQUIREMENT_FILE_PREFIX:
-        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[4:]}"
-    elif (
-        sanitized[:3].upper() == "REQ"
-        and (len(sanitized) == 3 or sanitized[3].isdigit())
-    ):
-        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[3:].lstrip('_')}"
-    else:
-        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized}" if sanitized else f"{REQUIREMENT_FILE_PREFIX}requirement"
-    return f"{stem}.yaml"
-
-
-def _is_requirement_filename(filename: str) -> bool:
-    return filename.startswith(REQUIREMENT_FILE_PREFIX) and filename.endswith(".yaml")
-
-
-def _stringify(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (list, tuple)):
-        return ", ".join(_stringify(item) for item in value)
-    return str(value)
-
-
-def _read_requirement_yaml(path: str) -> dict:
-    with open(path, "r", encoding="utf-8") as handle:
-        data = yaml.safe_load(handle.read())
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise ValueError("requirement YAML must be a mapping")
-    return data
-
-
-def _is_requirement_file(path: str) -> bool:
-    """Return True only for YAML files with a requirement schema."""
-    try:
-        data = _read_requirement_yaml(path)
-    except (OSError, UnicodeError, yaml.YAMLError, ValueError):
-        return False
-    return "id" in data
-
-
-def _migrate_legacy_requirement_filenames(repo_path: str) -> None:
-    """Migrate legacy requirement files to REQ_*.yaml.
-
-    Supports:
-    - REQ-001.md / REQ_001.md with YAML front matter
-    - REQ-001.yaml / REQ_001.yml
-    """
-    if not os.path.isdir(repo_path):
-        return
-    for filename in sorted(os.listdir(repo_path)):
-        lower = filename.lower()
-        is_md = lower.startswith("req") and lower.endswith(".md") and filename[:4].upper() in {"REQ-", "REQ_"}
-        is_yaml = lower.startswith("req") and lower.endswith((".yaml", ".yml")) and filename[:4].upper() in {"REQ-", "REQ_"}
-        if not (is_md or is_yaml):
-            continue
-        source = os.path.join(repo_path, filename)
-        if not os.path.isfile(source):
-            continue
-        try:
-            if is_md:
-                with open(source, "r", encoding="utf-8") as handle:
-                    meta, notes = _split_front_matter_compat(handle.read())
-                data = dict(meta)
-                if notes and not str(data.get("notes", "")).strip():
-                    data["notes"] = notes
-            else:
-                data = _read_requirement_yaml(source)
-        except (OSError, UnicodeError, yaml.YAMLError, ValueError):
-            continue
-        req_id = _stringify(data.get("id")).strip()
-        if not req_id:
-            continue
-        target_name = _requirement_filename(req_id or filename)
-        target = os.path.join(repo_path, target_name)
-        suffix = 1
-        while os.path.exists(target) and os.path.abspath(target) != os.path.abspath(source):
-            base, ext = os.path.splitext(target_name)
-            target_name = f"{base}_{suffix}{ext}"
-            target = os.path.join(repo_path, target_name)
-            suffix += 1
-
-        with open(target, "w", encoding="utf-8", newline="\n") as handle:
-            yaml.safe_dump(data, handle, sort_keys=False, allow_unicode=True, default_flow_style=False)
-        if os.path.abspath(target) != os.path.abspath(source):
-            os.remove(source)
-
-
-def _split_front_matter_compat(text: str) -> tuple[dict, str]:
-    """Compatibility parser for legacy Markdown+YAML requirement files."""
-    text = text.lstrip("\ufeff")
-    if not text.startswith("---"):
-        raise ValueError("missing YAML front matter")
-    lines = text.splitlines()
-    if lines[0].strip() != "---":
-        raise ValueError("invalid YAML front matter opening delimiter")
-    for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
-            raw_meta = "\n".join(lines[1:index])
-            notes = "\n".join(lines[index + 1 :]).strip()
-            meta = yaml.safe_load(raw_meta) if raw_meta.strip() else {}
-            if meta is None:
-                meta = {}
-            if not isinstance(meta, dict):
-                raise ValueError("YAML front matter must be a mapping")
-            return meta, notes
-    raise ValueError("unterminated YAML front matter")
-
-
-_KNOWN_META_KEYS = {"id", "title", "reference", "status", "rationale", "parents", "notes"}
-
-
-def _load_requirement_rows(repo_path: str) -> tuple[list[dict], set[tuple[str, str]], list[str], list[str]]:
-    """Load requirements from YAML files.
-
-    Returns rows, parent links, warnings, and discovered custom column names.
-    """
-    rows: list[dict] = []
-    parent_links: set[tuple[str, str]] = set()
-    warnings: list[str] = []
-    custom_columns: list[str] = []
-    seen_custom: set[str] = set()
-    if not os.path.isdir(repo_path):
-        return rows, parent_links, warnings, custom_columns
-
-    for filename in sorted(os.listdir(repo_path)):
-        if not _is_requirement_filename(filename):
-            continue
-        path = os.path.join(repo_path, filename)
-        if not os.path.isfile(path):
-            continue
-        try:
-            meta = _read_requirement_yaml(path)
-            for key in meta.keys():
-                k = str(key).strip()
-                if not k or k in _KNOWN_META_KEYS or k in seen_custom:
-                    continue
-                seen_custom.add(k)
-                custom_columns.append(k)
-            values = {key: _stringify(meta.get(key)) for key in RequirementsEditor.BASE_COLUMNS}
-            for col in custom_columns:
-                values[col] = _stringify(meta.get(col))
-            req_id = values.get("id", "").strip()
-            if not req_id:
-                raise ValueError("missing id")
-            rows.append({"rowid": None, "filename": filename, "values": values})
-            parents_meta = meta.get("parents") or []
-            if isinstance(parents_meta, str):
-                parents_meta = [part.strip() for part in parents_meta.split(",")]
-            for parent in parents_meta:
-                parent_code = _stringify(parent).strip()
-                if parent_code and parent_code != req_id:
-                    parent_links.add((req_id, parent_code))
-        except (OSError, UnicodeError, yaml.YAMLError, ValueError) as exc:
-            warnings.append(f"{filename}: {exc}")
-
-    # Ensure all rows have all discovered custom columns.
-    for row in rows:
-        for col in custom_columns:
-            row["values"].setdefault(col, "")
-
-    rows.sort(
-        key=lambda row: (
-            row["values"].get("id", "").lower(),
-            row["values"].get("id", ""),
-        )
-    )
-    for row_number, row in enumerate(rows, start=1):
-        row["rowid"] = str(row_number)
-    return rows, parent_links, warnings, custom_columns
-
-
-def _write_requirement_rows(repo_path: str, rows: list[dict], parent_links: set[tuple[str, str]]) -> None:
-    """Replace all requirement YAML files with the supplied in-memory rows."""
-    os.makedirs(repo_path, exist_ok=True)
-    used_names: set[str] = set()
-    desired_files: set[str] = set()
-
-    for row in rows:
-        values = row["values"]
-        req_id = values.get("id", "").strip()
-        proposed = row.get("filename") or _requirement_filename(req_id)
-        if not _is_requirement_filename(proposed):
-            proposed = _requirement_filename(req_id)
-        if proposed.lower() in {name.lower() for name in used_names}:
-            proposed = _requirement_filename(req_id)
-        index = 1
-        base, ext = os.path.splitext(proposed)
-        while proposed.lower() in {name.lower() for name in used_names}:
-            proposed = f"{base}_{index}{ext}"
-            index += 1
-        used_names.add(proposed)
-        desired_files.add(proposed)
-        row["filename"] = proposed
-
-        meta = {
-            "id": req_id,
-            "title": values.get("title", "").strip(),
-            "reference": values.get("reference", "").strip(),
-            "status": values.get("status", "").strip() or "Draft",
-            "rationale": values.get("rationale", "").strip(),
-            "parents": sorted(
-                {parent for (child, parent) in parent_links if child == req_id},
-                key=str.lower,
-            ),
-            "notes": values.get("notes", "").strip(),
-        }
-        # Persist custom columns, preserving insertion order.
-        for key, value in values.items():
-            if key in _KNOWN_META_KEYS or key in meta:
-                continue
-            meta[key] = str(value).strip()
-
-        with open(os.path.join(repo_path, proposed), "w", encoding="utf-8", newline="\n") as handle:
-            yaml.safe_dump(meta, handle, sort_keys=False, allow_unicode=True, default_flow_style=False)
-
-    for filename in os.listdir(repo_path):
-        if not _is_requirement_filename(filename) or filename in desired_files:
-            continue
-        path = os.path.join(repo_path, filename)
-        if os.path.isfile(path):
-            os.remove(path)
-
-
-def _commit_requirement_changes(repo_path: str, message: str) -> tuple[bool, str]:
-    added = _run_git(repo_path, "add", "-A")
-    if added.returncode != 0:
-        return False, _git_error(added)
-    staged = _run_git(repo_path, "diff", "--cached", "--quiet")
-    if staged.returncode == 0:
-        return True, ""
-    if staged.returncode != 1:
-        return False, _git_error(staged)
-    committed = _run_git(repo_path, "commit", "-m", message)
-    if committed.returncode != 0:
-        return False, _git_error(committed)
-    return True, ""
-
-
-PDF_PAGE_WIDTH = 612.0
-PDF_PAGE_HEIGHT = 792.0
-PDF_MARGIN = 54.0
-
-
-def _pdf_safe_text(text: str) -> str:
-    """Convert text to characters supported by PDF's WinAnsiEncoding."""
-    return text.encode("cp1252", "replace").decode("cp1252")
-
-
-def _pdf_escape(text: str) -> str:
-    return (
-        _pdf_safe_text(text)
-        .replace("\\", "\\\\")
-        .replace("(", "\\(")
-        .replace(")", "\\)")
-    )
-
-
-_MATH_IMAGE_CACHE: dict[str, str] = {}
-_MARKDOWN_RENDER_CACHE: dict[tuple[str, int, bool, str], tuple[str, int]] = {}
-
-
-def _markdown_cache_dir() -> str:
-    path = os.path.join(tempfile.gettempdir(), "pyreqs-md-cache")
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
-def _render_math_image(formula: str, display: bool) -> str | None:
-    if _math_to_image is None:
-        return None
-    key = hashlib.sha1(f"{display}:{formula}".encode("utf-8")).hexdigest()
-    cached = _MATH_IMAGE_CACHE.get(key)
-    if cached and os.path.isfile(cached):
-        return cached
-    path = os.path.join(_markdown_cache_dir(), f"math_{key}.png")
-    if not os.path.isfile(path):
-        try:
-            expr = formula.strip()
-            if not expr:
-                return None
-            if not (expr.startswith("$") and expr.endswith("$")):
-                expr = f"${expr}$"
-            buf = io.BytesIO()
-            _math_to_image(expr, buf, format="png", dpi=140, color="black")
-            with open(path, "wb") as handle:
-                handle.write(buf.getvalue())
-        except Exception:
-            return None
-    _MATH_IMAGE_CACHE[key] = path
-    return path
-
-
-def _render_markdown_html(text: str, fg_override: str | None = None) -> str:
-    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    if not raw.strip():
-        return ""
-
-    fg = fg_override or "#1F2328"
-    muted = "#57606A"
-    code_bg = "#F6F8FA"
-    border = "#D0D7DE"
-
-    placeholders: list[str] = []
-
-    def ph(value: str) -> str:
-        token = f"@@PYREQSPH{len(placeholders)}@@"
-        placeholders.append(value)
-        return token
-
-    def math_repl(match: re.Match[str]) -> str:
-        formula = match.group(1).strip()
-        img = _render_math_image(formula, display=True)
-        if img:
-            return ph(
-                f'<div style="margin:4px 0 4px 0;"><img src="{html.escape(img, quote=True)}" alt="{html.escape(formula, quote=True)}"></div>'
-            )
-        return ph(f'<div style="margin:4px 0 4px 0;"><code>{html.escape(formula)}</code></div>')
-
-    # Block math $$...$$
-    raw = re.sub(r"\$\$(.+?)\$\$", math_repl, raw, flags=re.DOTALL)
-
-    lines = raw.split("\n")
-    blocks: list[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if not line.strip():
-            i += 1
-            continue
-        if line.startswith("```"):
-            i += 1
-            code_lines: list[str] = []
-            while i < len(lines) and not lines[i].startswith("```"):
-                code_lines.append(lines[i])
-                i += 1
-            if i < len(lines) and lines[i].startswith("```"):
-                i += 1
-            code = html.escape("\n".join(code_lines))
-            blocks.append(
-                f'<div style="margin:4px 0 4px 0; padding:4px; background-color:{code_bg}; border:1px solid {border};">'
-                f"<pre><code>{code}</code></pre></div>"
-            )
-            continue
-
-        heading = re.match(r"^(#{1,6})\s+(.*)$", line)
-        if heading:
-            level = len(heading.group(1))
-            size = max(10, 16 - (level - 1) * 2)
-            blocks.append(
-                f'<div style="font-size:{size}px; font-weight:bold; margin:4px 0 2px 0;">{_render_markdown_inline(heading.group(2), ph)}</div>'
-            )
-            i += 1
-            continue
-
-        if re.match(r"^\s*([-*])\s+", line):
-            items: list[str] = []
-            while i < len(lines) and re.match(r"^\s*([-*])\s+", lines[i]):
-                item = re.sub(r"^\s*([-*])\s+", "", lines[i])
-                items.append(f"<li>{_render_markdown_inline(item, ph)}</li>")
-                i += 1
-            blocks.append(f'<ul style="margin:2px 0 2px 16px;">{"".join(items)}</ul>')
-            continue
-
-        if re.match(r"^\s*\d+\.\s+", line):
-            items = []
-            while i < len(lines) and re.match(r"^\s*\d+\.\s+", lines[i]):
-                item = re.sub(r"^\s*\d+\.\s+", "", lines[i])
-                items.append(f"<li>{_render_markdown_inline(item, ph)}</li>")
-                i += 1
-            blocks.append(f'<ol style="margin:2px 0 2px 16px;">{"".join(items)}</ol>')
-            continue
-
-        if line.lstrip().startswith(">"):
-            quote_lines: list[str] = []
-            while i < len(lines) and lines[i].lstrip().startswith(">"):
-                quote_lines.append(re.sub(r"^\s*>\s?", "", lines[i]))
-                i += 1
-            quote_html = "<br>".join(_render_markdown_inline(q, ph) for q in quote_lines)
-            blocks.append(
-                f'<div style="margin:4px 0 4px 0; padding-left:8px; border-left:3px solid {border}; color:{muted};">{quote_html}</div>'
-            )
-            continue
-
-        para_lines = [line]
-        i += 1
-        while i < len(lines):
-            nxt = lines[i]
-            if (
-                not nxt.strip()
-                or nxt.startswith("```")
-                or re.match(r"^(#{1,6})\s+", nxt)
-                or re.match(r"^\s*([-*])\s+", nxt)
-                or re.match(r"^\s*\d+\.\s+", nxt)
-                or nxt.lstrip().startswith(">")
-            ):
-                break
-            para_lines.append(nxt)
-            i += 1
-        para_html = "<br>".join(_render_markdown_inline(p, ph) for p in para_lines)
-        blocks.append(f'<div style="margin:2px 0 2px 0;">{para_html}</div>')
-
-    out = "\n".join(blocks)
-    for idx, value in enumerate(placeholders):
-        out = out.replace(f"@@PYREQSPH{idx}@@", value)
-    return f'<div style="color:{fg}; font-family:Sans Serif; font-size:10pt;">{out}</div>'
-
-
-def _render_markdown_inline(text: str, ph) -> str:
-    s = text
-
-    def inline_math_repl(match: re.Match[str]) -> str:
-        formula = match.group(1).strip()
-        img = _render_math_image(formula, display=False)
-        if img:
-            return ph(
-                f'<img src="{html.escape(img, quote=True)}" alt="{html.escape(formula, quote=True)}" style="vertical-align:middle;">'
-            )
-        return ph(f"<code>{html.escape(formula)}</code>")
-
-    # Inline math $...$, avoid $$ and be conservative.
-    s = re.sub(r"(?<!\$)\$([^\n$]+?)\$(?!\$)", inline_math_repl, s)
-
-    code_tokens: list[str] = []
-
-    def code_repl(match: re.Match[str]) -> str:
-        token = f"@@PYREQSCODE{len(code_tokens)}@@"
-        code_tokens.append(f"<code>{html.escape(match.group(1))}</code>")
-        return token
-
-    s = re.sub(r"`([^`]+)`", code_repl, s)
-    s = html.escape(s)
-    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", lambda m: f'<span style="text-decoration:underline;">{m.group(1)}</span>', s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
-    s = re.sub(r"\*([^*]+)\*", r"<i>\1</i>", s)
-    s = re.sub(r"_([^_]+)_", r"<i>\1</i>", s)
-    for idx, value in enumerate(code_tokens):
-        s = s.replace(html.escape(f"@@PYREQSCODE{idx}@@"), value)
-    return s
-
-
-def _markdown_to_plain(text: str) -> str:
-    s = (text or "").replace("\r\n", "\n")
-    s = re.sub(r"\$\$(.+?)\$\$", r"\1", s, flags=re.DOTALL)
-    s = re.sub(r"(?<!\$)\$([^\n$]+?)\$(?!\$)", r"\1", s)
-    s = re.sub(r"`([^`]+)`", r"\1", s)
-    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1", s)
-    s = re.sub(r"[*_#>]+", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def _pdf_colour(hex_value: str | None) -> str:
-    if not hex_value:
-        return "0 0 0 rg"
-    red = int(hex_value[1:3], 16) / 255.0
-    green = int(hex_value[3:5], 16) / 255.0
-    blue = int(hex_value[5:7], 16) / 255.0
-    return f"{red:.3f} {green:.3f} {blue:.3f} rg"
-
-
-def _pdf_estimate_width(text: str, font_size: float, bold: bool = False) -> float:
-    narrow = set("iljtfr.,:;'!|()[]{} ")
-    wide = set("MW@%")
-    total = 0.0
-    for char in text:
-        if char in narrow:
-            weight = 0.30
-        elif char in wide:
-            weight = 0.86
-        elif char.isupper():
-            weight = 0.66
-        elif char.isdigit():
-            weight = 0.56
-        else:
-            weight = 0.52
-        total += weight
-    return total * font_size * (1.06 if bold else 1.0)
-
-
-def _pdf_wrap_text(text: str, max_width: float, font_size: float, bold: bool = False) -> list[str]:
-    words = re.split(r"\s+", text.strip())
-    if not words:
-        return [""]
-    lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = word if not current else f"{current} {word}"
-        if not current or _pdf_estimate_width(candidate, font_size, bold) <= max_width:
-            current = candidate
-        else:
-            lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return lines
-
-
-class _PdfDocument:
-    """Minimal dependency-free PDF writer using built-in Helvetica fonts."""
-
-    def __init__(self):
-        self.pages: list[list[str]] = []
-        self.current_page: list[str] = []
-        self.y = PDF_PAGE_HEIGHT - PDF_MARGIN
-        self._start_page()
-
-    def _start_page(self):
-        if self.current_page:
-            self.pages.append(self.current_page)
-        self.current_page = []
-        self.y = PDF_PAGE_HEIGHT - PDF_MARGIN
-        self._draw("pyreqs - Requirements Document", PDF_MARGIN, self.y, 9, bold=True)
-        self.current_page.append(
-            "0.70 0.70 0.70 RG "
-            f"{PDF_MARGIN:.2f} {self.y - 6:.2f} m "
-            f"{PDF_PAGE_WIDTH - PDF_MARGIN:.2f} {self.y - 6:.2f} l S"
-        )
-        self.y -= 34
-
-    def _ensure_space(self, height: float):
-        if self.y - height < PDF_MARGIN:
-            self._start_page()
-
-    def _draw(
-        self,
-        text: str,
-        x: float,
-        y: float,
-        size: float,
-        bold: bool = False,
-        colour: str | None = None,
-    ):
-        font = "F2" if bold else "F1"
-        self.current_page.append(
-            f"{_pdf_colour(colour)} BT /{font} {size} Tf 1 0 0 1 "
-            f"{x:.2f} {y:.2f} Tm ({_pdf_escape(text)}) Tj ET 0 0 0 rg"
-        )
-
-    def add_title(self, text: str):
-        self._ensure_space(44)
-        size = 18
-        x = max(PDF_MARGIN, (PDF_PAGE_WIDTH - _pdf_estimate_width(text, size, True)) / 2)
-        self._draw(text, x, self.y, size, bold=True)
-        self.y -= 30
-
-    def add_heading(self, text: str, colour: str | None = None):
-        self._ensure_space(34)
-        self.y -= 6
-        self._draw(text, PDF_MARGIN, self.y, 13, bold=True, colour=colour)
-        self.y -= 22
-
-    def add_paragraph(self, text: str, size: float = 10, gap_before: float = 0):
-        self.y -= gap_before
-        max_width = PDF_PAGE_WIDTH - 2 * PDF_MARGIN
-        for line in _pdf_wrap_text(text, max_width, size):
-            self._ensure_space(size + 4)
-            self._draw(line, PDF_MARGIN, self.y, size)
-            self.y -= size + 4
-
-    def add_field(
-        self,
-        label: str,
-        value: str,
-        size: float = 10,
-        value_colour: str | None = None,
-    ):
-        prefix = f"{label}:"
-        value_x = PDF_MARGIN + _pdf_estimate_width(f"{prefix} ", size, True)
-        max_width = PDF_PAGE_WIDTH - PDF_MARGIN - value_x
-        for index, line in enumerate(_pdf_wrap_text(value, max_width, size)):
-            self._ensure_space(size + 4)
-            if index == 0:
-                self._draw(prefix, PDF_MARGIN, self.y, size, bold=True)
-            self._draw(line, value_x, self.y, size, colour=value_colour)
-            self.y -= size + 4
-
-    def add_spacer(self, height: float = 8):
-        self.y -= height
-
-    def save(self, path: str):
-        if self.current_page:
-            self.pages.append(self.current_page)
-            self.current_page = []
-
-        total_pages = len(self.pages)
-        for page_number, lines in enumerate(self.pages, start=1):
-            lines.append(
-                f"BT /F1 8 Tf 1 0 0 1 {PDF_MARGIN:.2f} 30 Tm (Generated by pyreqs) Tj ET"
-            )
-            footer = f"Page {page_number} of {total_pages}"
-            footer_x = PDF_PAGE_WIDTH - PDF_MARGIN - _pdf_estimate_width(footer, 8)
-            lines.append(
-                f"BT /F1 8 Tf 1 0 0 1 {footer_x:.2f} 30 Tm ({_pdf_escape(footer)}) Tj ET"
-            )
-
-        objects: dict[int, str] = {
-            1: "<< /Type /Catalog /Pages 2 0 R >>",
-            2: "",
-            3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-            4: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-        }
-        next_id = 5
-        page_ids: list[int] = []
-        for lines in self.pages:
-            content_id = next_id
-            page_id = next_id + 1
-            next_id += 2
-            content_text = "\n".join(lines)
-            content_bytes = content_text.encode("cp1252", "replace")
-            objects[content_id] = (
-                f"<< /Length {len(content_bytes)} >>\nstream\n{content_text}\nendstream"
-            )
-            objects[page_id] = (
-                "<< /Type /Page /Parent 2 0 R "
-                f"/MediaBox [0 0 {PDF_PAGE_WIDTH:.2f} {PDF_PAGE_HEIGHT:.2f}] "
-                "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> "
-                f"/Contents {content_id} 0 R >>"
-            )
-            page_ids.append(page_id)
-
-        kids = " ".join(f"{page_id} 0 R" for page_id in page_ids)
-        objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>"
-
-        output = bytearray(b"%PDF-1.4\n")
-        offsets: dict[int, int] = {}
-        for obj_id in sorted(objects):
-            offsets[obj_id] = len(output)
-            output.extend(
-                f"{obj_id} 0 obj\n{objects[obj_id]}\nendobj\n".encode("cp1252", "replace")
-            )
-
-        xref_offset = len(output)
-        max_id = max(objects)
-        output.extend(f"xref\n0 {max_id + 1}\n".encode("ascii"))
-        output.extend(b"0000000000 65535 f \n")
-        for obj_id in range(1, max_id + 1):
-            output.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
-        output.extend(
-            f"trailer\n<< /Size {max_id + 1} /Root 1 0 R >>\n"
-            f"startxref\n{xref_offset}\n%%EOF\n".encode("ascii")
-        )
-
-        with open(path, "wb") as handle:
-            handle.write(output)
-
-
-def _build_requirements_pdf(
-    document: _PdfDocument,
-    rows: list[dict],
-    parent_links: set[tuple[str, str]],
-    repo_path: str,
-) -> None:
-    parents_by_code: dict[str, list[str]] = {}
-    children_by_code: dict[str, list[str]] = {}
-    for child, parent in parent_links:
-        parents_by_code.setdefault(child, []).append(parent)
-        children_by_code.setdefault(parent, []).append(child)
-
-    document.add_title("Requirements Document")
-    document.add_paragraph(f"Repository: {repo_path}")
-    document.add_paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
-    document.add_paragraph(
-        f"Total requirements: {len(rows)}",
-        gap_before=6,
-    )
-
-    counts = {status: 0 for status in STATUS_CHOICES}
-    for row in rows:
-        status = row["values"].get("status", "").strip().lower()
-        for choice in STATUS_CHOICES:
-            if status == choice.lower():
-                counts[choice] += 1
-                break
-    document.add_heading("Summary")
-    document.add_paragraph(
-        " | ".join(f"{name}: {count}" for name, count in counts.items())
-    )
-
-    document.add_heading("Requirements")
-    ordered_rows = sorted(
-        rows,
-        key=lambda row: (
-            row["values"].get("id", "").lower(),
-            row["values"].get("id", ""),
-        ),
-    )
-    for index, row in enumerate(ordered_rows):
-        if index:
-            document.add_spacer(10)
-        values = row["values"]
-        req_id = values.get("id", "").strip() or "(no id)"
-        title = values.get("title", "").strip() or "(Untitled)"
-        colour_spec = _status_colour_spec(values.get("status", ""))
-        document.add_heading(f"{req_id} - {title}", colour=colour_spec["tree"])
-        document.add_field(
-            "Status",
-            values.get("status", "").strip() or "Draft",
-            value_colour=colour_spec["status_fg"],
-        )
-        if values.get("reference", "").strip():
-            document.add_field("Reference", values["reference"].strip())
-        document.add_field(
-            "Parents", ", ".join(sorted(parents_by_code.get(req_id, []), key=str.lower)) or "None"
-        )
-        document.add_field(
-            "Children", ", ".join(sorted(children_by_code.get(req_id, []), key=str.lower)) or "None"
-        )
-        rationale = values.get("rationale", "").strip()
-        if rationale:
-            document.add_field("Rationale", rationale)
-        notes = values.get("notes", "").strip()
-        if notes:
-            document.add_field("Notes", notes)
-
-
-DOCUMENTATION = """# pyreqs Documentation
-
-## Overview
-pyreqs is a graphical editor for requirements stored as YAML files in a
-git repository. Each requirement is one `REQ_*.yaml` file. Files that do not
-match `REQ_*.yaml` are ignored, so `README.md` and other notes are safe to keep
-alongside requirements.
-
-## Repository file format
-Each requirement file is a YAML mapping with requirement fields.
-
-```yaml
-id: REQ-001
-title: Bridge shall support VLAN-aware forwarding
-reference: IEEE 802.1Q-2022, Clause 6
-status: Active
-rationale: ''
-parents:
-  - REQ-002
-notes: |
-  Notes go here and may span multiple paragraphs.
-```
-
-Parent links are written into each child requirement's `parents` list. Child
-links are derived automatically and are not duplicated in the files.
-
-## Opening or creating repositories
-- **Open Repository...** selects an existing git repository directory.
-- **New Empty Repository...** creates and initializes a new repository with a
-  `README.md` file.
-- **Create Demo Requirements Repository...** generates a sample repo that demonstrates
-  hierarchy, statuses, Markdown, rationale, math formulas, and custom columns.
-- Legacy `REQ-*.md` (YAML front matter) and `REQ-*.yml` files are migrated to
-  `REQ_*.yaml` when a repository is opened.
-
-## Editing requirements
-- The grid edits `reference`, `status`, and custom columns directly.
-- `title`, `rationale`, and `notes` support multi-line Markdown (bold, italic, lists, code, quotes,
-  headings, links) and math formulas using `$...$` or `$$...$$`.
-- `id`, `parents`, `children`, `title`, `rationale`, and `notes` are read-only in the grid;
-  use **Edit Text...** (or double-click `title`/`rationale`/`notes`) for multi-line editing.
-- Use **Edit > Add Custom Column... / Remove Custom Column...** to manage user-defined columns.
-  Custom columns are plain text (no Markdown rendering), stored in each requirement's YAML file, and included in CSV import/export.
-- **Edit Parents...** and **Edit Children...** manage the hierarchy. Cycles are
-  prevented.
-- **Delete Selected** sets the status to `Deleted`; the YAML file is retained.
-- **View > Show Deleted Requirements** toggles visibility of deleted requirements.
-- The hierarchy tree on the left stays in sync with grid selection.
-
-## Saving and history
-- **Save and Commit** writes all requirement files and commits the changes in the
-  repository with the message `Update requirements from pyreqs`.
-- There is no separate uncommitted save state: saving means committing.
-- **Discard / Reload** rereads the YAML requirement files from disk.
-- Switching repositories prompts to save or discard unsaved changes.
-
-## Status colors
-- **Draft** - amber
-- **In Review** - purple
-- **Active** - green
-- **Deferred** - yellow
-- **Deleted** - red
-- **Unknown** - neutral gray
-
-Grid rows use a subtle tint, status cells use a high-contrast pair, and tree
-labels use matching text colors. PDF output uses print-friendly light colors.
-
-## CSV and PDF
-- **Import CSV...** adds requirements in memory; use **Save and Commit** to write them.
-- **Export CSV...** writes the currently visible rows and columns.
-- **Generate PDF Document...** creates a formatted PDF with a status summary and
-  one section per requirement.
-
-## Keyboard shortcuts
-- `Ctrl+O` - Open repository
-- `Ctrl+N` - New empty repository
-- `Ctrl+I` - Import CSV
-- `Ctrl+Shift+E` - Export CSV
-- `Ctrl+S` - Save and commit
-- `Insert` - Add row
-- `Ctrl+Shift+D` - Duplicate row
-- `Ctrl+D` - Delete selected requirement
-- `Ctrl+E` - Edit text
-- `Ctrl+P` - Edit parents
-- `Ctrl+Shift+P` - Edit children
-- `Ctrl+R` - Discard / reload
-- `Ctrl+T` - Show/hide tree
-- `Ctrl+F` - Focus filter
-- `F5` - Discard / reload
-- `Esc` - Cancel cell edit or clear filter
-- `F1` - Show this documentation
-"""
 
 
 class DocumentationDialog(wx.Dialog):
@@ -1054,6 +109,7 @@ class DocumentationDialog(wx.Dialog):
         self.html_ctrl = wx.html.HtmlWindow(panel, style=wx.html.HW_SCROLLBAR_AUTO)
         self.html_ctrl.SetBorders(12)
         self.html_ctrl.SetPage(_render_markdown_html(DOCUMENTATION))
+        self.html_ctrl.Bind(wx.html.EVT_HTML_LINK_CLICKED, self._on_link_clicked)
         sizer.Add(self.html_ctrl, 1, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(sizer)
 
@@ -1068,6 +124,12 @@ class DocumentationDialog(wx.Dialog):
         self.Bind(wx.EVT_CLOSE, self._on_close)
         self.SetEscapeId(wx.ID_CLOSE)
         self.CentreOnParent()
+
+    def _on_link_clicked(self, event):
+        href = event.GetLinkInfo().GetHref()
+        if href and wx.LaunchDefaultBrowser(href):
+            return
+        wx.MessageBox(f"Could not open link:\n{href}", "Link Error", wx.OK | wx.ICON_ERROR)
 
     def _on_close(self, event):
         if self.IsModal():
@@ -1096,7 +158,10 @@ class MultiLineTextDialog(wx.Dialog):
 
         hint = wx.StaticText(
             panel,
-            label="Tip: Markdown supported (e.g. **bold**, lists, `$E=mc^2$`, `$$...$$`). Ctrl+Enter to apply.",
+            label=(
+                "Tip: Markdown supported (bold, lists, tables, $math$, ```plantuml blocks). "
+                "Ctrl+Enter to apply."
+            ),
         )
         sizer.Add(hint, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
 
@@ -1178,6 +243,89 @@ class RelationEditorDialog(wx.Dialog):
         return result
 
 
+class SaveChangesDialog(wx.Dialog):
+    """Preview the staged diff and choose a commit message."""
+
+    def __init__(self, parent, diff: str, warnings: list[str], default_message: str):
+        super().__init__(
+            parent,
+            title="Save and Commit Requirements",
+            size=(820, 620),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        sizer.Add(wx.StaticText(panel, label="Commit message:"), 0, wx.ALL, 6)
+        self.txt_message = wx.TextCtrl(panel, value=default_message)
+        sizer.Add(self.txt_message, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+        if warnings:
+            warning_text = "Notes:\n" + "\n".join(f"  - {item}" for item in warnings)
+            warning = wx.StaticText(panel, label=warning_text)
+            warning.SetForegroundColour(wx.Colour(140, 29, 24))
+            sizer.Add(warning, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+        sizer.Add(wx.StaticText(panel, label="Changes to be committed:"), 0, wx.LEFT | wx.RIGHT, 6)
+        self.txt_diff = wx.TextCtrl(
+            panel,
+            value=diff or "(no changes)",
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2 | wx.HSCROLL,
+        )
+        font = wx.Font(9, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
+        self.txt_diff.SetFont(font)
+        sizer.Add(self.txt_diff, 1, wx.EXPAND | wx.ALL, 6)
+
+        panel.SetSizer(sizer)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(panel, 1, wx.EXPAND)
+        buttons = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+        if buttons:
+            outer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.SetSizer(outer)
+        self.txt_message.SetFocus()
+        self.txt_message.SelectAll()
+        self.CentreOnParent()
+
+    def get_message(self) -> str:
+        return self.txt_message.GetValue().strip()
+
+
+class MigrationDialog(wx.Dialog):
+    """Show planned legacy file conversions before applying them."""
+
+    def __init__(self, parent, descriptions: list[str]):
+        super().__init__(
+            parent,
+            title="Migrate Legacy Requirement Files",
+            size=(620, 420),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(
+            wx.StaticText(panel, label="The following files will be converted and committed:"),
+            0,
+            wx.ALL,
+            8,
+        )
+        self.txt_changes = wx.TextCtrl(
+            panel,
+            value="\n".join(descriptions),
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL,
+        )
+        sizer.Add(self.txt_changes, 1, wx.EXPAND | wx.ALL, 8)
+        panel.SetSizer(sizer)
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(panel, 1, wx.EXPAND)
+        buttons = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+        if buttons:
+            outer.Add(buttons, 0, wx.EXPAND | wx.ALL, 10)
+        self.SetSizer(outer)
+        self.CentreOnParent()
+
+
 class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
     """Render markdown-ish content in grid cells, including simple math images."""
 
@@ -1223,6 +371,8 @@ class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
                 bg_hex,
             )
             bmp = self.owner._md_cell_cache.get(key)
+            if bmp is not None:
+                self.owner._md_cell_cache.move_to_end(key)
             if bmp is None:
                 bmp = wx.Bitmap(max(1, rect.width), max(1, rect.height))
                 mdc = wx.MemoryDC(bmp)
@@ -1241,10 +391,9 @@ class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
                     mdc.DrawLabel(plain_fallback, wx.Rect(4, 3, max(1, rect.width - 8), max(1, rect.height - 6)), wx.ALIGN_LEFT | wx.ALIGN_TOP)
                 finally:
                     mdc.SelectObject(wx.NullBitmap)
-                # simple cache cap
-                if len(self.owner._md_cell_cache) > 500:
-                    self.owner._md_cell_cache.clear()
                 self.owner._md_cell_cache[key] = bmp
+                while len(self.owner._md_cell_cache) > 500:
+                    self.owner._md_cell_cache.popitem(last=False)
             dc.DrawBitmap(bmp, rect.x, rect.y, False)
         finally:
             dc.DestroyClippingRegion()
@@ -1257,6 +406,8 @@ class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
         lines = max(1, text.count("\n") + 1)
         if "$$" in text:
             lines += 2 * text.count("$$")
+        if "```plantuml" in text.lower():
+            lines += 4
         base_h = grid.GetDefaultRowSize()
         w = max(120, min(420, grid.GetColSize(col)))
         h = min(220, max(base_h, 18 * lines + 8))
@@ -1280,6 +431,9 @@ class RequirementsEditor(wx.Frame):
         #   "values": {col_name: str, ...},
         # }
         self.rows: list[dict] = []
+        # Files that look like requirements but could not be loaded.  They are
+        # preserved verbatim on save.
+        self.protected_files: set[str] = set()
         # Directed edges: set of (child_code, parent_code)
         self.parent_links: set[tuple[str, str]] = set()
         self.filtered_indices: list[int] = []
@@ -1303,7 +457,7 @@ class RequirementsEditor(wx.Frame):
         self.sort_ascending: bool = True
         self.dirty: bool = False
         self._suppress_cell_event: bool = False
-        self._md_cell_cache: dict[tuple[str, int, int, bool, bool], wx.Bitmap] = {}
+        self._md_cell_cache: OrderedDict[tuple[str, int, int, bool, bool], wx.Bitmap] = OrderedDict()
 
         self._init_ui()
         self._bind_shortcuts()
@@ -1326,7 +480,9 @@ class RequirementsEditor(wx.Frame):
         filter_bar.Add(wx.StaticText(panel, label="Filter:"), 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 5)
         self.txt_search = wx.TextCtrl(panel, size=(240, -1))
         self.txt_search.SetHint("Type to filter requirements...")
-        self.txt_search.Bind(wx.EVT_TEXT, lambda evt: self._refresh_grid_view())
+        self._filter_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_filter_timer, self._filter_timer)
+        self.txt_search.Bind(wx.EVT_TEXT, self._on_filter_changed)
 
         filter_bar.Add(self.txt_search, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         filter_bar.Add(wx.StaticText(panel, label="Column:"), 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 5)
@@ -1406,6 +562,7 @@ class RequirementsEditor(wx.Frame):
         self.mi_open = file_menu.Append(wx.ID_ANY, "Open Repository...\tCtrl+O")
         self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty Repository...\tCtrl+N")
         self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create Demo Requirements Repository...")
+        self.mi_migrate_legacy = file_menu.Append(wx.ID_ANY, "Migrate Legacy Requirement Files...")
         file_menu.AppendSeparator()
         self.mi_import_csv = file_menu.Append(wx.ID_ANY, "Import CSV...\tCtrl+I")
         self.mi_export_csv = file_menu.Append(wx.ID_ANY, "Export CSV...\tCtrl+Shift+E")
@@ -1446,6 +603,7 @@ class RequirementsEditor(wx.Frame):
 
         help_menu = wx.Menu()
         self.mi_documentation = help_menu.Append(wx.ID_ANY, "Documentation...\tF1")
+        self.mi_plantuml_status = help_menu.Append(wx.ID_ANY, "PlantUML Renderer Status...")
         menu_bar.Append(help_menu, "&Help")
 
         self.SetMenuBar(menu_bar)
@@ -1456,6 +614,7 @@ class RequirementsEditor(wx.Frame):
             (self.mi_open, self.on_open_repository),
             (self.mi_new_empty, self.on_create_empty_repository),
             (self.mi_create_sample, self.on_create_sample_repository),
+            (self.mi_migrate_legacy, self.on_migrate_legacy),
             (self.mi_import_csv, self.on_import_csv),
             (self.mi_export_csv, self.on_export_csv),
             (self.mi_generate_pdf, self.on_generate_pdf),
@@ -1474,6 +633,7 @@ class RequirementsEditor(wx.Frame):
             (self.mi_focus_filter, self._focus_search),
             (self.mi_clear_filter, self._on_clear_filter),
             (self.mi_documentation, self.on_show_documentation),
+            (self.mi_plantuml_status, self.on_plantuml_status),
         )
         for item, handler in bindings:
             self.Bind(wx.EVT_MENU, handler, id=item.GetId())
@@ -1490,6 +650,7 @@ class RequirementsEditor(wx.Frame):
         self.Bind(wx.EVT_MENU, self._on_show_in_grid, id=self.id_show_in_grid.GetId())
 
         self.repo_action_menu_items = (
+            self.mi_migrate_legacy,
             self.mi_import_csv,
             self.mi_export_csv,
             self.mi_generate_pdf,
@@ -1761,7 +922,7 @@ class RequirementsEditor(wx.Frame):
         self.custom_columns = ["owner", "priority", "verification"]
         self._refresh_column_model()
         self._set_dirty(True)
-        if not self.save_changes():
+        if not self.save_changes(interactive=False):
             self.repo_path = None
             self.rows = []
             self.parent_links = set()
@@ -1771,42 +932,28 @@ class RequirementsEditor(wx.Frame):
 
     def _initialize_repository(self, path: str) -> bool:
         try:
-            os.makedirs(path, exist_ok=False)
-            readme = os.path.join(path, "README.md")
-            with open(readme, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(
-                    "# Requirements\n\nEach requirement is stored as a Markdown file with YAML front matter.\n"
-                )
+            result = _initialize_repository(path)
         except OSError as exc:
             wx.MessageBox(f"Failed to create repository:\n{exc}", "Create Error", wx.OK | wx.ICON_ERROR)
             return False
-
-        initialized = _run_git(path, "init", "-q", "-b", "main")
-        if initialized.returncode != 0:
+        if not result.ok:
             wx.MessageBox(
-                f"Failed to initialize git repository:\n{_git_error(initialized)}",
+                f"Failed to initialize git repository:\n{result.message}",
                 "Create Error",
                 wx.OK | wx.ICON_ERROR,
             )
-            return False
-        ok, error = _commit_requirement_changes(path, "Initialize requirements repository")
-        if not ok:
-            wx.MessageBox(f"Failed to commit new repository:\n{error}", "Create Error", wx.OK | wx.ICON_ERROR)
             return False
         return True
 
     def _open_repo(self, path: str) -> bool:
         path = os.path.abspath(path)
-        git_check = _run_git(path, "rev-parse", "--git-dir")
-        if not os.path.isdir(path) or git_check.returncode != 0:
+        if not _is_git_repository(path):
             wx.MessageBox(
                 f"The directory is not a git repository:\n{path}",
                 "Open Error",
                 wx.OK | wx.ICON_ERROR,
             )
             return False
-
-        _migrate_legacy_requirement_filenames(path)
 
         self.repo_path = path
         self.sort_col_idx = None
@@ -1816,7 +963,7 @@ class RequirementsEditor(wx.Frame):
         self.load_requirements()
         return True
 
-    def load_requirements(self):
+    def load_requirements(self, show_warnings: bool = True):
         if not self.repo_path:
             return
 
@@ -1824,10 +971,11 @@ class RequirementsEditor(wx.Frame):
             self.grid.SaveEditControlValue()
             self.grid.HideCellEditControl()
 
-        rows, parent_links, warnings, custom_columns = _load_requirement_rows(self.repo_path)
-        self.rows = rows
-        self.parent_links = parent_links
-        self.custom_columns = list(custom_columns)
+        result = _load_requirement_rows(self.repo_path)
+        self.rows = result.rows
+        self.parent_links = result.parent_links
+        self.protected_files = set(result.protected_files)
+        self.custom_columns = list(result.custom_columns)
         self.db_columns = list(self.BASE_COLUMNS) + self.custom_columns
         self.display_columns = list(self.db_columns) + list(self.VIRTUAL_COLUMNS)
 
@@ -1842,12 +990,78 @@ class RequirementsEditor(wx.Frame):
 
         self._set_dirty(False)
         self._refresh_grid_view()
-        if warnings:
+
+        warnings = list(result.warnings)
+        legacy = _plan_legacy_migrations(self.repo_path)
+        if legacy:
+            warnings.append(
+                f"{len(legacy)} legacy requirement file(s) found; use "
+                "File > Migrate Legacy Requirement Files... to convert them."
+            )
+        if warnings and show_warnings:
             wx.MessageBox(
-                "Some requirement files were skipped:\n\n" + "\n".join(warnings),
+                "Notes while loading requirements:\n\n" + "\n".join(warnings),
                 "Load Warnings",
                 wx.OK | wx.ICON_WARNING,
             )
+
+    def on_migrate_legacy(self, event):
+        if not self.repo_path:
+            return
+        if not self._confirm_discard_changes():
+            return
+
+        changes = _plan_legacy_migrations(self.repo_path)
+        if not changes:
+            wx.MessageBox(
+                "No legacy requirement files were found.",
+                "Migrate Legacy Requirement Files",
+                wx.OK | wx.ICON_INFORMATION,
+            )
+            return
+
+        dialog = MigrationDialog(self, [change.describe() for change in changes])
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        dialog.Destroy()
+
+        try:
+            applied = _migrate_legacy_requirement_filenames(self.repo_path)
+        except OSError as exc:
+            wx.MessageBox(f"Migration failed:\n{exc}", "Migration Error", wx.OK | wx.ICON_ERROR)
+            return
+        if not applied:
+            wx.MessageBox("Nothing was migrated.", "Migration", wx.OK | wx.ICON_INFORMATION)
+            return
+
+        paths = []
+        for change in applied:
+            paths.extend((change.source, change.target))
+        result = _commit_requirement_changes(
+            self.repo_path,
+            paths,
+            "Migrate legacy requirement files to REQ_*.yaml",
+        )
+        self.load_requirements(show_warnings=False)
+        if result.ok:
+            wx.MessageBox(
+                f"Migrated {len(applied)} file(s)"
+                + (f" in commit {result.commit_hash}." if result.commit_hash else "."),
+                "Migration Complete",
+                wx.OK | wx.ICON_INFORMATION,
+            )
+        else:
+            wx.MessageBox(
+                "Files were migrated but the commit failed:\n"
+                + result.message
+                + "\n\nReview the working tree and commit manually.",
+                "Migration Warning",
+                wx.OK | wx.ICON_WARNING,
+            )
+
+    def on_plantuml_status(self, event):
+        wx.MessageBox(plantuml_status(), "PlantUML Renderer", wx.OK | wx.ICON_INFORMATION)
 
     def _get_parents_for(self, req_id: str) -> list[str]:
         if not req_id:
@@ -2673,7 +1887,7 @@ class RequirementsEditor(wx.Frame):
     def on_save_changes(self, event):
         self.save_changes()
 
-    def save_changes(self) -> bool:
+    def save_changes(self, interactive: bool = True) -> bool:
         if not self.repo_path:
             return False
 
@@ -2681,44 +1895,69 @@ class RequirementsEditor(wx.Frame):
             self.grid.SaveEditControlValue()
             self.grid.HideCellEditControl()
 
-        # Validate non-empty title & unique id
-        seen_ids: set[str] = set()
-        valid_ids: set[str] = set()
-        for idx, r in enumerate(self.rows, start=1):
-            req_id = r["values"].get("id", "").strip()
-            title = r["values"].get("title", "").strip()
-            if not req_id:
-                wx.MessageBox(f"Row {idx} is missing an id.", "Validation Error", wx.OK | wx.ICON_ERROR)
-                return False
-            if not title:
-                wx.MessageBox(f"Requirement '{req_id}' must have a non-empty title.", "Validation Error", wx.OK | wx.ICON_ERROR)
-                return False
-            key = req_id.lower()
-            if key in seen_ids:
-                wx.MessageBox(f"Duplicate id found: '{req_id}'.", "Validation Error", wx.OK | wx.ICON_ERROR)
-                return False
-            seen_ids.add(key)
-            valid_ids.add(req_id)
+        issues = _validate_rows(self.rows, self.parent_links, self.protected_files)
+        errors = [issue for issue in issues if issue.level == "error"]
+        warnings = [str(issue) for issue in issues if issue.level == "warning"]
+        if errors:
+            wx.MessageBox(
+                "Fix these problems before saving:\n\n" + "\n".join(str(item) for item in errors),
+                "Validation Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return False
 
-        clean_links = {
-            (child, parent)
-            for (child, parent) in self.parent_links
-            if child in valid_ids and parent in valid_ids and child != parent
-        }
         try:
-            _write_requirement_rows(self.repo_path, self.rows, clean_links)
-        except OSError as exc:
-            wx.MessageBox(f"Failed to write requirement files:\n{exc}", "Save Error", wx.OK | wx.ICON_ERROR)
+            plan = _build_write_plan(
+                self.repo_path, self.rows, self.parent_links, self.protected_files
+            )
+            transaction = RequirementWriteTransaction(self.repo_path, plan)
+        except (OSError, ValueError, RuntimeError) as exc:
+            wx.MessageBox(f"Failed to prepare requirement files:\n{exc}", "Save Error", wx.OK | wx.ICON_ERROR)
             return False
 
-        ok, error = _commit_requirement_changes(self.repo_path, "Update requirements from pyreqs")
-        if not ok:
-            wx.MessageBox(f"Failed to commit changes:\n{error}", "Save Error", wx.OK | wx.ICON_ERROR)
-            return False
+        message = "Update requirements from pyreqs"
+        try:
+            if interactive and (transaction.changed or warnings):
+                dialog = SaveChangesDialog(self, transaction.diff, warnings, message)
+                if dialog.ShowModal() != wx.ID_OK:
+                    transaction.rollback()
+                    return False
+                message = dialog.get_message() or message
+                dialog.Destroy()
 
-        self.parent_links = clean_links
-        self.load_requirements()
-        return True
+            result = transaction.commit(message)
+            if not result.ok:
+                transaction.rollback()
+                wx.MessageBox(
+                    f"Failed to commit changes:\n{result.message}",
+                    "Save Error",
+                    wx.OK | wx.ICON_ERROR,
+                )
+                return False
+
+            self.load_requirements(show_warnings=False)
+            if result.changed:
+                wx.MessageBox(
+                    "Requirements saved and committed"
+                    + (f" ({result.commit_hash})." if result.commit_hash else "."),
+                    "Saved",
+                    wx.OK | wx.ICON_INFORMATION,
+                )
+            else:
+                wx.MessageBox("No changes to commit.", "Saved", wx.OK | wx.ICON_INFORMATION)
+            if warnings:
+                wx.MessageBox(
+                    "Notes:\n\n" + "\n".join(warnings),
+                    "Save Warnings",
+                    wx.OK | wx.ICON_WARNING,
+                )
+            return True
+        except (OSError, ValueError, RuntimeError) as exc:
+            transaction.rollback()
+            wx.MessageBox(f"Failed to save requirement files:\n{exc}", "Save Error", wx.OK | wx.ICON_ERROR)
+            return False
+        finally:
+            transaction.close()
 
     def on_export_csv(self, event):
         if not self.repo_path:
@@ -2773,11 +2012,15 @@ class RequirementsEditor(wx.Frame):
             document = _PdfDocument()
             _build_requirements_pdf(document, self.rows, self.parent_links, self.repo_path)
             document.save(path)
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (OSError, UnicodeError, ValueError, zlib.error) as exc:
             wx.MessageBox(f"Failed to generate PDF:\n{exc}", "PDF Error", wx.OK | wx.ICON_ERROR)
             return
+
+        note = ""
+        if any("```plantuml" in str(row.get("values", {})).lower() for row in self.rows):
+            note = "\n\nNote: " + plantuml_status()
         wx.MessageBox(
-            f"Generated PDF document with {len(self.rows)} requirement(s):\n{path}",
+            f"Generated PDF document with {len(self.rows)} requirement(s):\n{path}{note}",
             "PDF Generated",
             wx.OK | wx.ICON_INFORMATION,
         )
@@ -2914,7 +2157,15 @@ class RequirementsEditor(wx.Frame):
             self.txt_search.SetFocus()
             self.txt_search.SelectAll()
 
+    def _on_filter_changed(self, event):
+        # Debounce grid rebuilds while the user types.
+        self._filter_timer.Start(120, oneShot=True)
+
+    def _on_filter_timer(self, event):
+        self._refresh_grid_view()
+
     def _on_clear_filter(self, event):
+        self._filter_timer.Stop()
         self.txt_search.SetValue("")
         self.choice_filter_col.SetSelection(0)
         self._refresh_grid_view()
@@ -2932,9 +2183,14 @@ class RequirementsEditor(wx.Frame):
         event.Skip()
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
     app = wx.App(False)
-    repo_arg = sys.argv[1] if len(sys.argv) > 1 else None
-    frame = RequirementsEditor(initial_repo_path=repo_arg)
+    frame = RequirementsEditor(initial_repo_path=args[0] if args else None)
     frame.Show()
     app.MainLoop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
