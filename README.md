@@ -1,0 +1,101 @@
+# pyreqs
+
+A graphical editor for requirements stored as one `REQ_*.yaml` file per
+requirement in a git repository. It also ships a headless CLI for validation
+and export.
+
+## Features
+
+- Grid + hierarchy tree with status colours, filtering and custom columns
+- Markdown editing with math (`$...$`, `$$...$$`) and locally rendered
+  PlantUML diagrams
+- Atomic saves with a diff preview and custom commit messages
+- Commits restricted to requirement files; unrelated work is left untouched
+- Unreadable requirement files are preserved, never silently deleted
+- Explicit migration of legacy `REQ-*.md` / `REQ-*.yml` / `REQ-*.yaml` files
+- CSV import/export and a PDF export with a contents page, links and outline
+
+## Installation
+
+Python 3.9+ and git are required.
+
+```bash
+pip install -r requirements.txt
+# or, for an editable install with console scripts:
+pip install -e .
+```
+
+Optional: install matplotlib for rendered math images.
+
+```bash
+pip install matplotlib
+```
+
+### PlantUML (local rendering only)
+
+pyreqs never sends diagram text to a remote server. Use one of:
+
+```bash
+# Option 1: plantuml on PATH
+# Debian/Ubuntu: sudo apt install plantuml
+# macOS:         brew install plantuml
+
+# Option 2: a plantuml.jar with Java
+export PYREQS_PLANTUML_JAR=/path/to/plantuml.jar
+```
+
+Check the setup with `python pyreqs.py` → **Help > PlantUML Renderer Status**,
+or `pyreqs-cli plantuml-status`.
+
+## Usage
+
+### GUI
+
+```bash
+python pyreqs.py [path/to/repository]
+# after pip install -e .:
+pyreqs [path/to/repository]
+```
+
+### CLI
+
+```bash
+pyreqs-cli validate path/to/repository [--strict]
+pyreqs-cli list path/to/repository [--status Active] [--json]
+pyreqs-cli export path/to/repository --csv out.csv --pdf out.pdf --json out.json
+pyreqs-cli init path/to/new-repository
+pyreqs-cli migrate path/to/repository --yes
+pyreqs-cli plantuml-status
+```
+
+The CLI does not import wxPython and is suitable for CI.
+
+## File format
+
+```yaml
+id: REQ-001
+title: Bridge shall support VLAN-aware forwarding
+reference: IEEE 802.1Q-2022, Clause 6
+status: Active
+rationale: ''
+parents:
+  - REQ-002
+notes: |
+  Notes may contain Markdown.
+owner: Systems
+```
+
+Only files named `REQ_*.yaml` with an `id` are editable. Files that match the
+name but cannot be parsed are reported as warnings and preserved unchanged.
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Code layout:
+
+- `pyreqs.py` — wxPython GUI
+- `pyreqs_cli.py` — headless command line interface
+- `pyreqs_core/` — repository/YAML, Markdown, PDF and shared data structures

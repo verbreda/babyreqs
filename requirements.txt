@@ -1,0 +1,5 @@
+PyYAML>=6.0
+wxPython>=4.2
+
+# Optional, for rendered math and PlantUML diagrams inside PDF exports:
+# matplotlib>=3.7

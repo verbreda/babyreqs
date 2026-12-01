@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+
+from pyreqs_core import (
+    RequirementWriteTransaction,
+    _build_requirements_pdf,
+    _build_write_plan,
+    _commit_requirement_changes,
+    _initialize_repository,
+    _load_requirement_rows,
+    _migrate_legacy_requirement_filenames,
+    _plan_legacy_migrations,
+    _validate_rows,
+    _PdfDocument,
+    load_png,
+    markdown,
+    markdown_to_plain,
+    parse_markdown,
+    render_markdown_html,
+    render_plantuml_image,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(path), *args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _make_repo(base: Path, name: str = "repo") -> Path:
+    path = base / name
+    path.mkdir()
+    assert _git(path, "init", "-q", "-b", "main").returncode == 0
+    _git(path, "config", "user.email", "test@example.com")
+    _git(path, "config", "user.name", "Test User")
+    return path
+
+
+def _write_yaml(path: Path, data: dict) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(data, handle, sort_keys=False)
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(data))
+        + kind
+        + data
+        + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    )
+
+
+def _tiny_png() -> bytes:
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)
+    raw = b"\x00\xff\x00\x00\xff"
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(raw))
+        + _chunk(b"IEND", b"")
+    )
+
+
+def _fake_plantuml_command(directory: Path) -> list[str]:
+    script = directory / "fake_plantuml.py"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "sys.stdin.buffer.read()\n"
+        f"sys.stdout.buffer.write({_tiny_png()!r})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return [sys.executable, str(script)]
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.repo = _make_repo(self.base)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_unreadable_file_is_preserved_and_unrelated_file_not_committed(self):
+        _write_yaml(
+            self.repo / "REQ_001.yaml",
+            {"id": "REQ-001", "title": "Original", "status": "Draft"},
+        )
+        (self.repo / "REQ_BAD.yaml").write_text(":: not: valid: yaml\n", encoding="utf-8")
+        (self.repo / "notes.txt").write_text("personal notes\n", encoding="utf-8")
+
+        loaded = _load_requirement_rows(str(self.repo))
+        self.assertIn("REQ_BAD.yaml", loaded.protected_files)
+        self.assertEqual(len(loaded.rows), 1)
+        self.assertTrue(loaded.warnings)
+
+        loaded.rows[0]["values"]["title"] = "Updated"
+        plan = _build_write_plan(
+            str(self.repo), loaded.rows, loaded.parent_links, loaded.protected_files
+        )
+        self.assertNotIn("REQ_BAD.yaml", plan.deletes)
+
+        transaction = RequirementWriteTransaction(str(self.repo), plan)
+        try:
+            result = transaction.commit("Update one requirement")
+            self.assertTrue(result.ok)
+            self.assertTrue(result.changed)
+        finally:
+            transaction.close()
+
+        self.assertTrue((self.repo / "REQ_BAD.yaml").exists())
+        self.assertEqual(
+            _load_requirement_rows(str(self.repo)).rows[0]["values"]["title"],
+            "Updated",
+        )
+        # notes.txt was never staged or committed.
+        status = _git(self.repo, "status", "--porcelain", "--", "notes.txt").stdout
+        self.assertIn("notes.txt", status)
+        committed = _git(self.repo, "show", "--name-only", "--pretty=format:", "HEAD").stdout
+        self.assertNotIn("notes.txt", committed)
+
+    def test_validation_reports_errors_and_warnings(self):
+        rows = [
+            {
+                "filename": "REQ_001.yaml",
+                "values": {"id": "REQ-001", "title": "One", "status": "Draft"},
+            },
+            {
+                "filename": "REQ_002.yaml",
+                "values": {"id": "REQ-001", "title": "", "status": "Reviewing"},
+            },
+        ]
+        issues = _validate_rows(rows, {("REQ-001", "REQ-999")}, {"REQ_BAD.yaml"})
+        self.assertTrue(any(issue.level == "error" for issue in issues))
+        self.assertTrue(any("unknown status" in str(issue) for issue in issues))
+        self.assertTrue(any("unknown parent" in str(issue) for issue in issues))
+        self.assertTrue(any("REQ_BAD.yaml" in str(issue) for issue in issues))
+
+    def test_legacy_migration_is_explicit_and_committed(self):
+        (self.repo / "REQ-001.md").write_text(
+            "---\nid: REQ-001\ntitle: Legacy item\nstatus: Draft\n---\nSome notes\n",
+            encoding="utf-8",
+        )
+        _write_yaml(
+            self.repo / "REQ_002.yml",
+            {"id": "REQ-002", "title": "Yml item", "status": "Active"},
+        )
+
+        changes = _plan_legacy_migrations(str(self.repo))
+        self.assertEqual(
+            {(change.source, change.target) for change in changes},
+            {("REQ-001.md", "REQ_001.yaml"), ("REQ_002.yml", "REQ_002.yaml")},
+        )
+        # Detection must not change the repository.
+        self.assertTrue((self.repo / "REQ-001.md").exists())
+
+        applied = _migrate_legacy_requirement_filenames(str(self.repo))
+        self.assertEqual(len(applied), 2)
+        self.assertFalse((self.repo / "REQ-001.md").exists())
+        self.assertFalse((self.repo / "REQ_002.yml").exists())
+        self.assertTrue((self.repo / "REQ_001.yaml").exists())
+
+        paths = [name for change in applied for name in (change.source, change.target)]
+        result = _commit_requirement_changes(
+            str(self.repo), paths, "Migrate legacy requirement files to REQ_*.yaml"
+        )
+        self.assertTrue(result.ok)
+        self.assertIn("Migrate legacy", _git(self.repo, "log", "-1", "--pretty=%s").stdout)
+        status = _git(self.repo, "status", "--porcelain").stdout
+        self.assertEqual(status.strip(), "")
+
+    def test_initialize_repository_commits_readme_only(self):
+        target = self.base / "new-repo"
+        result = _initialize_repository(str(target))
+        self.assertTrue(result.ok)
+        self.assertTrue((target / "README.md").exists())
+        self.assertIn("README.md", _git(target, "show", "--name-only", "--pretty=format:", "HEAD").stdout)
+
+
+class MarkdownTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        markdown._PLANTUML_IMAGE_CACHE.clear()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_markdown_features_parse(self):
+        text = (
+            "# Heading\n\n"
+            "**bold**, `code`, [link](https://example.com), $x^2$\n\n"
+            "- one\n- two\n  - nested\n\n"
+            "| A | B |\n|---|---|\n| 1 | 2 |\n"
+        )
+        blocks = parse_markdown(text)
+        kinds = [block.kind for block in blocks]
+        self.assertIn("heading", kinds)
+        self.assertIn("list", kinds)
+        self.assertIn("table", kinds)
+        self.assertEqual(len(blocks[1].tokens) > 0, True)
+
+        html_output = render_markdown_html(text)
+        self.assertIn("<b>bold</b>", html_output)
+        self.assertIn("https://example.com", html_output)
+        self.assertIn("<table", html_output)
+        self.assertIn("<ul", html_output)
+        self.assertIn("x^2", markdown_to_plain(text))
+
+    def test_plantuml_is_rendered_locally(self):
+        command = _fake_plantuml_command(self.base)
+        with patch.object(markdown, "configured_plantuml_command", return_value=command):
+            path = render_plantuml_image("@startuml\nA -> B\n@enduml")
+            self.assertIsNotNone(path)
+            self.assertTrue(Path(path).read_bytes().startswith(b"\x89PNG"))
+            self.assertEqual(load_png(path).width, 1)
+
+            html_output = render_markdown_html(
+                "```plantuml\n@startuml\nA -> B\n@enduml\n```"
+            )
+            self.assertIn("<img", html_output)
+            self.assertNotIn("not rendered", html_output)
+            self.assertEqual(markdown_to_plain("```plantuml\nA -> B\n```"), "[PlantUML diagram]")
+
+    def test_plantuml_failure_keeps_source_visible(self):
+        with patch.object(markdown, "configured_plantuml_command", return_value=None):
+            html_output = render_markdown_html("```plantuml\n@startuml\nA -> B\n@enduml\n```")
+        self.assertIn("not rendered", html_output)
+        self.assertIn("A -&gt; B", html_output)
+
+
+class PdfTests(unittest.TestCase):
+    def test_pdf_contains_toc_links_outline_and_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            command = _fake_plantuml_command(base)
+            markdown._PLANTUML_IMAGE_CACHE.clear()
+            with patch.object(markdown, "configured_plantuml_command", return_value=command):
+                rows = [
+                    {
+                        "values": {
+                            "id": "REQ-001",
+                            "title": "**Demo** requirement",
+                            "status": "Active",
+                            "reference": "SPEC-1",
+                            "rationale": "Because $E=mc^2$.",
+                            "notes": (
+                                "- one\n- two\n\n"
+                                "[Spec](https://example.com)\n\n"
+                                "```plantuml\n@startuml\nA -> B\n@enduml\n```"
+                            ),
+                            "owner": "Systems",
+                        }
+                    }
+                ]
+                document = _PdfDocument()
+                _build_requirements_pdf(document, rows, set(), "/tmp/demo")
+                output = base / "requirements.pdf"
+                document.save(str(output))
+
+                data = output.read_bytes()
+                self.assertTrue(data.startswith(b"%PDF-1.4"))
+                self.assertTrue(data.rstrip().endswith(b"%%EOF"))
+                self.assertIn(b"/Type /Outlines", data)
+                self.assertIn(b"/Subtype /Link", data)
+                self.assertIn(b"/Subtype /Image", data)
+
+
+class CliTests(unittest.TestCase):
+    def test_validate_list_and_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo = _make_repo(base)
+            _write_yaml(
+                repo / "REQ_001.yaml",
+                {"id": "REQ-001", "title": "CLI item", "status": "Active"},
+            )
+            cli = ROOT / "pyreqs_cli.py"
+
+            validate = subprocess.run(
+                [sys.executable, str(cli), "validate", str(repo)],
+                text=True,
+                capture_output=True,
+                check=False,
+                cwd=ROOT,
+            )
+            self.assertEqual(validate.returncode, 0, validate.stderr)
+            self.assertIn("Validated 1 requirement(s)", validate.stdout)
+
+            listing = subprocess.run(
+                [sys.executable, str(cli), "list", str(repo)],
+                text=True,
+                capture_output=True,
+                check=False,
+                cwd=ROOT,
+            )
+            self.assertEqual(listing.returncode, 0, listing.stderr)
+            self.assertIn("REQ-001\tActive\tCLI item", listing.stdout)
+
+            csv_path = base / "out.csv"
+            pdf_path = base / "out.pdf"
+            exported = subprocess.run(
+                [
+                    sys.executable,
+                    str(cli),
+                    "export",
+                    str(repo),
+                    "--csv",
+                    str(csv_path),
+                    "--pdf",
+                    str(pdf_path),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+                cwd=ROOT,
+            )
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            self.assertTrue(csv_path.exists())
+            self.assertTrue(pdf_path.read_bytes().startswith(b"%PDF-1.4"))
+
+
+if __name__ == "__main__":
+    unittest.main()

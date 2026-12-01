@@ -1,0 +1,124 @@
+"""In-app documentation shown by the Help dialog."""
+
+DOCUMENTATION = """# pyreqs Documentation
+
+## Overview
+pyreqs is a graphical editor for requirements stored as YAML files in a
+git repository. Each requirement is one `REQ_*.yaml` file. Files that do not
+match `REQ_*.yaml` are ignored, so `README.md` and other notes are safe to keep
+alongside requirements.
+
+A headless `pyreqs-cli` command is also available for validation, listing and
+exporting repositories without starting the GUI.
+
+## Repository file format
+Each requirement file is a YAML mapping with requirement fields.
+
+```yaml
+id: REQ-001
+title: Bridge shall support VLAN-aware forwarding
+reference: IEEE 802.1Q-2022, Clause 6
+status: Active
+rationale: ''
+parents:
+  - REQ-002
+notes: |
+  Notes go here and may span multiple paragraphs.
+```
+
+Parent links are written into each child requirement's `parents` list. Child
+links are derived automatically and are not duplicated in the files. Custom
+columns are stored as additional top-level keys.
+
+## Opening or creating repositories
+- **Open Repository...** selects an existing git repository directory.
+- **New Empty Repository...** creates and initializes a new repository with a
+  `README.md` file.
+- **Create Demo Requirements Repository...** generates a sample repo that
+  demonstrates hierarchy, statuses, Markdown, math, PlantUML and custom
+  columns.
+- A repository opened with legacy `REQ-*.md`, `REQ-*.yml` or `REQ-*.yaml`
+  files is reported but not modified. Use **File > Migrate Legacy Requirement
+  Files...** to convert them to `REQ_*.yaml` in a separate commit.
+
+## Editing requirements
+- The grid edits `reference`, `status`, and custom columns directly.
+- `title`, `rationale`, and `notes` support multi-line Markdown in the edit
+  dialog: bold, italic, strikethrough, headings, lists (including nested
+  lists), tables, quotes, fenced code, links, math and PlantUML diagrams.
+- Math uses `$...$` or `$$...$$` and is rendered locally with matplotlib when
+  installed. If matplotlib is missing, the formula is shown as code.
+- PlantUML diagrams use fenced blocks:
+
+  ```plantuml
+  @startuml
+  Alice -> Bob: hello
+  @enduml
+  ```
+
+  Rendering is local only: install `plantuml` on `PATH`, or set
+  `PYREQS_PLANTUML_JAR` (or `PLANTUML_JAR`) to a `plantuml.jar` file and have
+  `java` available. No diagram data is sent to a remote service. If no renderer
+  is configured, the source is displayed with an explanation.
+- `id`, `parents`, `children`, `title`, `rationale`, and `notes` are read-only in
+  the grid; use **Edit Text...** (or double-click `title`/`rationale`/`notes`)
+  for multi-line editing.
+- Use **Edit > Add Custom Column... / Remove Custom Column...** to manage
+  user-defined columns.
+- **Edit Parents...** and **Edit Children...** manage the hierarchy. Cycles are
+  prevented.
+- **Delete Selected** sets the status to `Deleted`; the YAML file is retained.
+- **View > Show Deleted Requirements** toggles visibility of deleted
+  requirements.
+- The hierarchy tree on the left stays in sync with grid selection.
+
+## Saving and history
+- **Save and Commit** validates ids/titles/statuses, previews the diff, asks
+  for a commit message, and writes files atomically.
+- Only requirement files involved in the save are staged and committed; other
+  changes in the repository are left alone.
+- Files that could not be loaded are preserved unchanged and listed as
+  warnings instead of being deleted.
+- There is no separate uncommitted save state: saving means committing.
+- **Discard / Reload** rereads the YAML requirement files from disk.
+- Switching repositories prompts to save or discard unsaved changes.
+
+## Status colors
+- **Draft** - amber
+- **In Review** - purple
+- **Active** - green
+- **Deferred** - yellow
+- **Deleted** - red
+- **Unknown** - neutral gray
+
+Grid rows use a subtle tint, status cells use a high-contrast pair, and tree
+labels use matching text colors. PDF output uses print-friendly light colors.
+
+## CSV and PDF
+- **Import CSV...** adds requirements in memory; use **Save and Commit** to
+  write them.
+- **Export CSV...** writes the currently visible rows and columns.
+- **Generate PDF Document...** creates a PDF with a contents page, clickable
+  entries, a PDF outline, a status summary and one section per requirement.
+  Markdown formatting, math images and locally rendered PlantUML diagrams are
+  included in the PDF.
+
+## Keyboard shortcuts
+- `Ctrl+O` - Open repository
+- `Ctrl+N` - New empty repository
+- `Ctrl+I` - Import CSV
+- `Ctrl+Shift+E` - Export CSV
+- `Ctrl+S` - Save and commit
+- `Insert` - Add row
+- `Ctrl+Shift+D` - Duplicate row
+- `Ctrl+D` - Delete selected requirement
+- `Ctrl+E` - Edit text
+- `Ctrl+P` - Edit parents
+- `Ctrl+Shift+P` - Edit children
+- `Ctrl+R` - Discard / reload
+- `Ctrl+T` - Show/hide tree
+- `Ctrl+F` - Focus filter
+- `F5` - Discard / reload
+- `Esc` - Cancel cell edit or clear filter
+- `F1` - Show this documentation
+"""

@@ -60,3 +60,8 @@ coverage.xml
 .DS_Store
 Thumbs.db
 
+# pyreqs transactional scratch directories (normally removed automatically)
+.pyreqs-write-*/
+.pyreqs-backup-*/
+.pyreqs-migrate-*/
+
