@@ -35,8 +35,8 @@ columns are stored as additional top-level keys.
 - **New Empty Repository...** creates and initializes a new repository with a
   `README.md` file.
 - **Create Demo Requirements Repository...** generates a sample repo that
-  demonstrates hierarchy, statuses, Markdown, math, PlantUML and custom
-  columns.
+  demonstrates hierarchy, statuses, Markdown, math, PlantUML, custom columns
+  and a PDF title page from `title.yaml`.
 - A repository opened with legacy `REQ-*.md`, `REQ-*.yml` or `REQ-*.yaml`
   files is reported but not modified. Use **File > Migrate Legacy Requirement
   Files...** to convert them to `REQ_*.yaml` in a separate commit.
@@ -98,10 +98,16 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 - **Import CSV...** adds requirements in memory; use **Save and Commit** to
   write them.
 - **Export CSV...** writes the currently visible rows and columns.
-- **Generate PDF Document...** creates a PDF with a contents page, clickable
-  entries, a PDF outline, a status summary and one section per requirement.
-  Markdown formatting, math images and locally rendered PlantUML diagrams are
-  included in the PDF.
+- **Generate PDF Document...** creates a PDF with a title page, a contents page,
+  clickable entries, a PDF outline, a status summary and one section per
+  requirement. Markdown formatting, math images and locally rendered PlantUML
+  diagrams are included in the PDF.
+- If the repository contains `title.yaml` (or `title.yml`), its `title`,
+  `subtitle` and remaining fields are printed on the title page before the
+  contents. Nested `fields`/`details` mappings are supported.
+- **Edit Title Page...** edits the title, subtitle and additional fields in
+  the dialog, then saves and commits `title.yaml`. Clearing every field removes
+  the title file.
 
 ## Keyboard shortcuts
 - `Ctrl+O` - Open repository

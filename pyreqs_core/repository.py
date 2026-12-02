@@ -22,6 +22,7 @@ from .common import (
     REQUIREMENT_FILE_PREFIX,
     REQUIREMENT_FILE_SUFFIX,
     STATUS_CHOICES,
+    TITLE_FILE_NAMES,
     CommitResult,
     LegacyChange,
     RequirementLoadResult,
@@ -439,6 +440,55 @@ def commit_paths(repo_path: str, paths: list[str], message: str) -> CommitResult
 _commit_requirement_changes = commit_paths
 
 
+def save_title_metadata(
+    repo_path: str,
+    metadata: dict | None,
+    message: str = "Update title page metadata",
+) -> CommitResult:
+    """Write the repository's title-page metadata and commit the change.
+
+    The existing ``title.yaml``/``title.yml`` is reused when present. Empty
+    metadata removes the title file and commits the deletion. Only the title
+    file is staged, so unrelated working-tree changes are left alone.
+    """
+
+    repo_path = os.path.abspath(repo_path)
+    existing = [
+        name
+        for name in sorted(os.listdir(repo_path))
+        if name.lower() in TITLE_FILE_NAMES
+        and os.path.isfile(os.path.join(repo_path, name))
+    ]
+
+    if not metadata:
+        if not existing:
+            return CommitResult(True, "Nothing to commit", False)
+        for name in existing:
+            os.remove(os.path.join(repo_path, name))
+        return commit_paths(repo_path, existing, "Remove title page metadata")
+
+    target_name = existing[0] if existing else "title.yaml"
+    content = yaml.safe_dump(
+        metadata,
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
+    target = os.path.join(repo_path, target_name)
+    previous = None
+    if os.path.isfile(target):
+        with open(target, encoding="utf-8") as handle:
+            previous = handle.read()
+    if previous != content:
+        with open(target, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+
+    return commit_paths(repo_path, [target_name], message)
+
+
+_save_title_metadata = save_title_metadata
+
+
 class RequirementWriteTransaction:
     """Apply a write plan, stage it, and allow preview/commit/rollback."""
 
@@ -683,8 +733,14 @@ def migrate_legacy_requirement_filenames(repo_path: str) -> list[LegacyChange]:
 _migrate_legacy_requirement_filenames = migrate_legacy_requirement_filenames
 
 
-def initialize_repository(path: str) -> CommitResult:
-    """Create a new git repository containing a README, committed cleanly."""
+def initialize_repository(
+    path: str, title_metadata: dict | None = None
+) -> CommitResult:
+    """Create a new git repository containing a README, committed cleanly.
+
+    ``title_metadata`` optionally writes an example ``title.yaml`` alongside the
+    README; both files are included in the initial commit.
+    """
 
     os.makedirs(path, exist_ok=False)
     readme = os.path.join(path, "README.md")
@@ -693,6 +749,19 @@ def initialize_repository(path: str) -> CommitResult:
             "# Requirements\n\n"
             "Each requirement is stored as a `REQ_*.yaml` file in this repository.\n"
         )
+
+    initial_paths = ["README.md"]
+    if title_metadata:
+        title_path = os.path.join(path, "title.yaml")
+        with open(title_path, "w", encoding="utf-8", newline="\n") as handle:
+            yaml.safe_dump(
+                title_metadata,
+                handle,
+                sort_keys=False,
+                allow_unicode=True,
+                default_flow_style=False,
+            )
+        initial_paths.append("title.yaml")
 
     initialized = run_git(path, "init", "-q", "-b", "main")
     if initialized.returncode != 0:
@@ -703,7 +772,7 @@ def initialize_repository(path: str) -> CommitResult:
         if symbolic.returncode != 0:
             return CommitResult(False, git_error(symbolic))
 
-    return commit_paths(path, ["README.md"], "Initialize requirements repository")
+    return commit_paths(path, initial_paths, "Initialize requirements repository")
 
 
 _initialize_repository = initialize_repository

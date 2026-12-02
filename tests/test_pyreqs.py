@@ -13,6 +13,7 @@ from unittest.mock import patch
 import yaml
 
 from pyreqs_core import (
+    DEMO_SAMPLE_TITLE,
     RequirementWriteTransaction,
     _build_requirements_pdf,
     _build_write_plan,
@@ -24,11 +25,13 @@ from pyreqs_core import (
     _validate_rows,
     _PdfDocument,
     load_png,
+    load_title_metadata,
     markdown,
     markdown_to_plain,
     parse_markdown,
     render_markdown_html,
     render_plantuml_image,
+    save_title_metadata,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -187,12 +190,77 @@ class RepositoryTests(unittest.TestCase):
         status = _git(self.repo, "status", "--porcelain").stdout
         self.assertEqual(status.strip(), "")
 
+    def test_save_title_metadata_round_trips_and_commits(self):
+        metadata = {
+            "title": "Mission Control Requirements",
+            "subtitle": "Operations Handbook",
+            "fields": {"Owner": "Systems", "Approval": "Pending"},
+        }
+        result = save_title_metadata(str(self.repo), metadata)
+        self.assertTrue(result.ok)
+        self.assertTrue(result.changed)
+        self.assertTrue((self.repo / "title.yaml").exists())
+        self.assertEqual(load_title_metadata(str(self.repo)), metadata)
+        committed = _git(
+            self.repo, "show", "--name-only", "--pretty=format:", "HEAD"
+        ).stdout
+        self.assertEqual(committed.strip(), "title.yaml")
+        self.assertEqual(_git(self.repo, "status", "--porcelain").stdout.strip(), "")
+
+    def test_save_title_metadata_reuses_existing_file_and_can_remove_it(self):
+        (self.repo / "title.yml").write_text(
+            yaml.safe_dump({"title": "Old", "fields": {"Owner": "Systems"}}),
+            encoding="utf-8",
+        )
+        updated = {"title": "New", "fields": {"Owner": "Telemetry"}}
+        result = save_title_metadata(str(self.repo), updated)
+        self.assertTrue(result.ok)
+        self.assertFalse((self.repo / "title.yaml").exists())
+        self.assertEqual(load_title_metadata(str(self.repo)), updated)
+
+        result = save_title_metadata(str(self.repo), {})
+        self.assertTrue(result.ok)
+        self.assertTrue(result.changed)
+        self.assertFalse((self.repo / "title.yml").exists())
+        self.assertEqual(load_title_metadata(str(self.repo)), {})
+        self.assertEqual(_git(self.repo, "status", "--porcelain").stdout.strip(), "")
+
+    def test_save_title_metadata_leaves_unrelated_changes_alone(self):
+        (self.repo / "notes.txt").write_text("keep me\n", encoding="utf-8")
+        result = save_title_metadata(str(self.repo), {"title": "Document"})
+        self.assertTrue(result.ok)
+        committed = _git(
+            self.repo, "show", "--name-only", "--pretty=format:", "HEAD"
+        ).stdout
+        self.assertEqual(committed.strip(), "title.yaml")
+        self.assertTrue((self.repo / "notes.txt").exists())
+        self.assertIn(
+            "notes.txt", _git(self.repo, "status", "--porcelain").stdout
+        )
+
     def test_initialize_repository_commits_readme_only(self):
         target = self.base / "new-repo"
         result = _initialize_repository(str(target))
         self.assertTrue(result.ok)
         self.assertTrue((target / "README.md").exists())
+        self.assertFalse((target / "title.yaml").exists())
         self.assertIn("README.md", _git(target, "show", "--name-only", "--pretty=format:", "HEAD").stdout)
+
+    def test_initialize_repository_can_commit_title_yaml(self):
+        target = self.base / "demo-repo"
+        result = _initialize_repository(str(target), title_metadata=DEMO_SAMPLE_TITLE)
+        self.assertTrue(result.ok)
+        self.assertTrue((target / "README.md").exists())
+        title_path = target / "title.yaml"
+        self.assertTrue(title_path.exists())
+        title = yaml.safe_load(title_path.read_text(encoding="utf-8"))
+        self.assertEqual(title["title"], DEMO_SAMPLE_TITLE["title"])
+        committed = _git(
+            target, "show", "--name-only", "--pretty=format:", "HEAD"
+        ).stdout
+        self.assertIn("README.md", committed)
+        self.assertIn("title.yaml", committed)
+        self.assertEqual(_git(target, "status", "--porcelain").stdout.strip(), "")
 
 
 class MarkdownTests(unittest.TestCase):
@@ -282,6 +350,52 @@ class PdfTests(unittest.TestCase):
                 self.assertIn(b"/Type /Outlines", data)
                 self.assertIn(b"/Subtype /Link", data)
                 self.assertIn(b"/Subtype /Image", data)
+                # Requirement titles must not be dropped from headings/TOC.
+                self.assertIn(b"REQ-001 - Demo requirement", data)
+
+    def test_pdf_title_page_uses_title_yaml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo = base / "repo"
+            repo.mkdir()
+            (repo / "title.yaml").write_text(
+                yaml.safe_dump(
+                    {
+                        "title": "Mission Control Requirements",
+                        "subtitle": "Operations Handbook",
+                        "author": "Doe",
+                        "version": "2.1",
+                        "fields": {"Approval": "Pending"},
+                    },
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            rows = [
+                {
+                    "values": {
+                        "id": "REQ-001",
+                        "title": "**Demo** requirement",
+                        "status": "Active",
+                    }
+                }
+            ]
+            document = _PdfDocument()
+            _build_requirements_pdf(document, rows, set(), str(repo))
+            output = base / "requirements.pdf"
+            document.save(str(output))
+
+            data = output.read_bytes()
+            self.assertIn(b"Mission Control Requirements", data)
+            self.assertIn(b"Operations Handbook", data)
+            self.assertIn(b"Doe", data)
+            self.assertIn(b"Approval:", data)
+            self.assertIn(b"Pending", data)
+            # The cover page must come before the generated contents page.
+            self.assertLess(
+                data.find(b"Mission Control Requirements"),
+                data.find(b"(Contents)"),
+            )
 
 
 class CliTests(unittest.TestCase):

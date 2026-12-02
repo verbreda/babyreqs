@@ -7,14 +7,17 @@ requiring a third-party PDF package.
 
 from __future__ import annotations
 
+import os
 import re
 import struct
 import zlib
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from .common import STATUS_CHOICES, status_colour_spec
-from .markdown import Block, InlineToken, parse_markdown, tokens_to_plain
+import yaml
+
+from .common import STATUS_CHOICES, TITLE_FILE_NAMES, status_colour_spec
+from .markdown import Block, InlineToken, markdown_to_plain, parse_markdown
 
 PDF_PAGE_WIDTH = 612.0
 PDF_PAGE_HEIGHT = 792.0
@@ -76,25 +79,167 @@ def _pdf_colour(hex_value: str | None) -> str:
     return f"{red:.3f} {green:.3f} {blue:.3f} rg"
 
 
+_TITLE_KEYS = {"title", "document title", "project title", "name"}
+_SUBTITLE_KEYS = {"subtitle", "sub title", "document subtitle"}
+_CONTAINER_KEYS = {"fields", "details", "metadata"}
+
+
+def _title_label(key: str) -> str:
+    words = str(key).replace("_", " ").replace("-", " ").split()
+    return " ".join(word[:1].upper() + word[1:] for word in words) or str(key)
+
+
+def _format_title_value(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, dict):
+        return "\n".join(
+            f"{_title_label(key)}: {_format_title_value(child)}"
+            for key, child in value.items()
+            if _format_title_value(child)
+        )
+    if isinstance(value, (list, tuple, set)):
+        return "\n".join(
+            text for item in value if (text := _format_title_value(item))
+        )
+    return markdown_to_plain(str(value).strip())
+
+
+def _flatten_title_metadata(data: object, prefix: str = "") -> list[tuple[str, object]]:
+    items: list[tuple[str, object]] = []
+    if not isinstance(data, dict):
+        return [(prefix, data)] if prefix else []
+    for key, value in data.items():
+        label = str(key).strip()
+        if not label:
+            continue
+        child_prefix = f"{prefix} {label}" if prefix else label
+        if not prefix and label.lower() in _CONTAINER_KEYS:
+            if isinstance(value, dict):
+                items.extend(_flatten_title_metadata(value))
+            elif isinstance(value, (list, tuple)):
+                for entry in value:
+                    if not isinstance(entry, dict):
+                        items.append((label, entry))
+                        continue
+                    entry_label = entry.get("label") or entry.get("name") or entry.get("key")
+                    if entry_label is not None and "value" in entry:
+                        items.append((str(entry_label), entry["value"]))
+                    else:
+                        items.extend(_flatten_title_metadata(entry))
+            else:
+                items.append((label, value))
+        elif isinstance(value, dict):
+            items.extend(_flatten_title_metadata(value, child_prefix))
+        else:
+            items.append((child_prefix, value))
+    return items
+
+
+def _title_page_content(metadata: object) -> tuple[str, str, list[tuple[str, str]]]:
+    title = ""
+    subtitle = ""
+    fields: list[tuple[str, str]] = []
+    for label, value in _flatten_title_metadata(metadata):
+        text = _format_title_value(value)
+        if not text:
+            continue
+        normalized = " ".join(label.replace("_", " ").replace("-", " ").lower().split())
+        if not title and normalized in _TITLE_KEYS:
+            title = text
+        elif not subtitle and normalized in _SUBTITLE_KEYS:
+            subtitle = text
+        else:
+            fields.append((label, text))
+    return title, subtitle, fields
+
+
+def load_title_metadata(repo_path: str) -> dict:
+    """Read optional title-page fields from ``title.yaml`` in a repository."""
+
+    if not os.path.isdir(repo_path):
+        return {}
+    for filename in sorted(os.listdir(repo_path)):
+        if filename.lower() not in TITLE_FILE_NAMES:
+            continue
+        path = os.path.join(repo_path, filename)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = yaml.safe_load(handle)
+        except (OSError, UnicodeError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict):
+            return data
+        if isinstance(data, list):
+            fields: dict = {}
+            for entry in data:
+                if not isinstance(entry, dict):
+                    continue
+                label = entry.get("label") or entry.get("name") or entry.get("key")
+                if label is not None and "value" in entry:
+                    fields[str(label)] = entry["value"]
+                else:
+                    fields.update(entry)
+            return fields
+        if data is not None:
+            return {"title": data}
+    return {}
+
+
+_load_title_metadata = load_title_metadata
+
+
+# Helvetica advance widths (1/1000 em) for printable ASCII, in code point order.
+_HELVETICA_WIDTHS = (
+    278, 278, 355, 556, 556, 889, 667, 222, 333, 333,
+    389, 584, 278, 333, 278, 278, 556, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 278, 278, 584, 584,
+    584, 556, 1015, 667, 667, 722, 722, 667, 611, 778,
+    722, 278, 500, 667, 556, 833, 722, 778, 667, 778,
+    722, 667, 611, 722, 667, 944, 667, 667, 611, 278,
+    278, 278, 469, 556, 222, 556, 556, 500, 556, 556,
+    278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500,
+    500, 334, 260, 334, 584,
+)
+_HELVETICA_BOLD_WIDTHS = (
+    278, 333, 474, 556, 556, 889, 722, 278, 333, 333,
+    389, 584, 278, 333, 278, 278, 556, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 333, 333, 584, 584,
+    584, 611, 975, 722, 722, 722, 722, 667, 611, 778,
+    722, 278, 556, 722, 611, 833, 722, 778, 667, 778,
+    722, 667, 611, 722, 667, 944, 667, 667, 611, 333,
+    278, 333, 584, 556, 278, 556, 611, 556, 611, 556,
+    333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
+    611, 611, 389, 556, 333, 611, 556, 778, 556, 556,
+    500, 389, 280, 389, 584,
+)
+
+
 def _pdf_estimate_width(text: str, font_size: float, bold: bool = False, font: str = "F1") -> float:
     if font in ("F5", "F6"):
         return len(text) * font_size * 0.6
-    narrow = set("iljtfr.,:;'!|()[]{} ")
-    wide = set("MW@%")
+    table = _HELVETICA_BOLD_WIDTHS if bold or font in ("F2", "F4") else _HELVETICA_WIDTHS
     total = 0.0
-    for char in text:
-        if char in narrow:
-            weight = 0.30
-        elif char in wide:
-            weight = 0.86
+    for char in text or "":
+        code = ord(char)
+        if 32 <= code <= 126:
+            total += table[code - 32]
+        elif char in "iljtfr.,:;'!|()[]{} ":
+            total += 300
+        elif char in "MW@%":
+            total += 860
         elif char.isupper():
-            weight = 0.66
+            total += 660
         elif char.isdigit():
-            weight = 0.56
+            total += 560
         else:
-            weight = 0.52
-        total += weight
-    return total * font_size * (1.06 if bold or font in ("F2", "F4") else 1.0)
+            total += 520
+    return total * font_size / 1000.0
 
 
 def _split_long_word(
@@ -314,10 +459,14 @@ def _tokens_to_runs(tokens: list[InlineToken], size: float, colour: str | None) 
     return runs
 
 
-def _wrap_runs(runs: list[StyledRun], max_width: float, size: float) -> list[list[StyledRun]]:
+def _wrap_runs(runs: list[StyledRun], max_width: float, size: float, no_wrap: bool = False) -> list[list[StyledRun]]:
     lines: list[list[StyledRun]] = []
     current: list[StyledRun] = []
     current_width = 0.0
+
+    if no_wrap:
+        # Treat the entire run sequence as a single line, bypassing width checking and word splitting
+        return [runs]
 
     for run in runs:
         pieces: list[tuple[float, str]] = []
@@ -398,6 +547,7 @@ class _PdfDocument:
         self._images: list[PngImage] = []
         self._anchors: dict[str, int] = {}
         self._toc_entries: list[tuple[str, str]] = []
+        self._has_title_page = False
         self._start_page()
 
     @property
@@ -443,6 +593,74 @@ class _PdfDocument:
         self._draw(text, x, self.y, size, font="F2")
         self.y -= 30
 
+    def add_title_page(
+        self,
+        title: str,
+        subtitle: str,
+        fields: list[tuple[str, str]],
+        footer_lines: list[str] | None = None,
+    ) -> None:
+        """Render a cover page and start the body on a fresh page."""
+
+        self.current_page = {"content": [], "images": set(), "annots": []}
+        self._has_title_page = True
+        self.y = PDF_PAGE_HEIGHT - PDF_MARGIN - 120
+        max_width = PDF_PAGE_WIDTH - 2 * PDF_MARGIN
+        title = _pdf_safe_text(title).strip() or "Requirements Document"
+        title_size = 26
+        for line in _pdf_wrap_text(title, max_width, title_size, bold=True):
+            width = _pdf_estimate_width(line, title_size, font="F2")
+            self._draw(
+                line,
+                max(PDF_MARGIN, (PDF_PAGE_WIDTH - width) / 2),
+                self.y,
+                title_size,
+                font="F2",
+            )
+            self.y -= title_size * 1.3
+        if subtitle:
+            self.y -= 4
+            for line in _pdf_wrap_text(subtitle, max_width, 14):
+                width = _pdf_estimate_width(line, 14, font="F3")
+                self._draw(
+                    line,
+                    max(PDF_MARGIN, (PDF_PAGE_WIDTH - width) / 2),
+                    self.y,
+                    14,
+                    font="F3",
+                    colour="#444444",
+                )
+                self.y -= 14 * 1.35
+        self.y -= 12
+        self.current_page["content"].append(
+            f"0.70 0.70 0.70 RG {PDF_MARGIN + 40:.2f} {self.y:.2f} m "
+            f"{PDF_PAGE_WIDTH - PDF_MARGIN - 40:.2f} {self.y:.2f} l S"
+        )
+        self.y -= 24
+        label_x = PDF_MARGIN + 40
+        value_x = PDF_MARGIN + 190
+        for label, value in fields:
+            self._ensure_space(16)
+            self._draw(f"{_title_label(label)}:", label_x, self.y, 10, font="F2")
+            self._add_runs(
+                [StyledRun(value, "F1")],
+                10,
+                value_x,
+                PDF_PAGE_WIDTH - PDF_MARGIN,
+            )
+            self.y -= 4
+        if footer_lines:
+            self.y -= 12
+            for line in footer_lines:
+                self._add_runs(
+                    [StyledRun(line, "F1", "#555555")],
+                    9,
+                    PDF_MARGIN + 40,
+                    PDF_PAGE_WIDTH - PDF_MARGIN,
+                )
+                self.y -= 2
+        self._start_page()
+
     def add_heading(
         self,
         text: str,
@@ -469,16 +687,22 @@ class _PdfDocument:
         value: str,
         size: float = 10,
         value_colour: str | None = None,
+        no_wrap: bool = False,
     ) -> None:
         prefix = f"{label}:"
         value_x = PDF_MARGIN + _pdf_estimate_width(f"{prefix} ", size, font="F2")
-        self._add_runs(
-            [StyledRun(prefix, "F2"), StyledRun(f" {value}", "F1", value_colour)],
-            size,
-            PDF_MARGIN,
-            PDF_PAGE_WIDTH - PDF_MARGIN,
-            first_line_indent=value_x - PDF_MARGIN,
-        )
+        max_right = PDF_PAGE_WIDTH - PDF_MARGIN
+        self._ensure_space(size + 4)
+        self._draw(prefix, PDF_MARGIN, self.y, size, font="F2")
+        lines = value.splitlines() or [""]
+        for line in lines:
+            self._add_runs(
+                [StyledRun(line, "F1", value_colour)],
+                size,
+                value_x,
+                max_right,
+                no_wrap=no_wrap,
+            )
 
     def add_markdown_field(
         self,
@@ -503,9 +727,10 @@ class _PdfDocument:
         x: float,
         max_right: float,
         first_line_indent: float = 0.0,
+        no_wrap: bool = False,
     ) -> None:
         max_width = max_right - x
-        for line_index, line in enumerate(_wrap_runs(runs, max_width, size)):
+        for line_index, line in enumerate(_wrap_runs(runs, max_width, size, no_wrap=no_wrap)):
             self._ensure_space(size * 1.4)
             line_x = x + (first_line_indent if line_index == 0 else 0)
             line_width = max_right - line_x
@@ -705,7 +930,9 @@ class _PdfDocument:
             target = self._anchors.get(anchor)
             if target is None:
                 continue
-            page_number = target + 2  # the contents page is inserted at index 0
+            # The contents page is inserted before the body; a title page, if
+            # present, is already counted in the target page index.
+            page_number = target + 2
             label = _pdf_safe_text(title)
             max_title_width = PDF_PAGE_WIDTH - 2 * PDF_MARGIN - 60
             while _pdf_estimate_width(label, 10) > max_title_width and len(label) > 4:
@@ -732,7 +959,8 @@ class _PdfDocument:
     def save(self, path: str) -> None:
         pages = self.pages + ([self.current_page] if self.current_page["content"] else [])
         if self._toc_entries:
-            pages.insert(0, self._build_toc_page())
+            toc_index = 1 if self._has_title_page else 0
+            pages.insert(toc_index, self._build_toc_page())
         if not pages:
             pages = [{"content": [], "images": set(), "annots": []}]
 
@@ -883,10 +1111,19 @@ def build_requirements_pdf(
         parents_by_code.setdefault(child, []).append(parent)
         children_by_code.setdefault(parent, []).append(child)
 
-    document.add_title("Requirements Document")
-    document.add_paragraph(f"Repository: {repo_path}")
-    document.add_paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
-    document.add_paragraph(f"Total requirements: {len(rows)}", gap_before=6)
+    metadata = load_title_metadata(repo_path)
+    title, subtitle, title_fields = _title_page_content(metadata)
+    generated = datetime.now().strftime("%Y-%m-%d %H:%M")
+    document.add_title_page(
+        title or "Requirements Document",
+        subtitle,
+        title_fields,
+        [
+            f"Repository: {repo_path}",
+            f"Generated: {generated}",
+            f"Total requirements: {len(rows)}",
+        ],
+    )
 
     counts = {status: 0 for status in STATUS_CHOICES}
     for row in rows:
@@ -914,7 +1151,7 @@ def build_requirements_pdf(
         title = values.get("title", "").strip() or "(Untitled)"
         colour_spec = status_colour_spec(values.get("status", ""))
         document.add_heading(
-            f"{req_id} - {tokens_to_plain(parse_markdown(title))}",
+            f"{req_id} - {markdown_to_plain(title)}",
             colour=colour_spec["tree"],
             anchor=req_id,
             add_to_toc=True,
@@ -923,16 +1160,19 @@ def build_requirements_pdf(
             "Status",
             values.get("status", "").strip() or "Draft",
             value_colour=colour_spec["status_fg"],
+            no_wrap=True,
         )
         if values.get("reference", "").strip():
             document.add_field("Reference", values["reference"].strip())
+        parents = sorted(parents_by_code.get(req_id, []), key=str.lower)
         document.add_field(
             "Parents",
-            ", ".join(sorted(parents_by_code.get(req_id, []), key=str.lower)) or "None",
+            "\n".join(parents) if parents else "None",
         )
+        children = sorted(children_by_code.get(req_id, []), key=str.lower)
         document.add_field(
             "Children",
-            ", ".join(sorted(children_by_code.get(req_id, []), key=str.lower)) or "None",
+            "\n".join(children) if children else "None",
         )
         for label in ("rationale", "notes"):
             value = values.get(label, "").strip()

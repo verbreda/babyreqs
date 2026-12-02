@@ -63,6 +63,7 @@ from pyreqs_core import (
     BASE_COLUMNS,
     DEMO_SAMPLE_PARENT_LINKS,
     DEMO_SAMPLE_REQUIREMENTS,
+    DEMO_SAMPLE_TITLE,
     DOCUMENTATION,
     STATUS_CHOICES,
     STATUS_COLOURS,
@@ -74,13 +75,16 @@ from pyreqs_core import (
     _initialize_repository,
     _is_git_repository,
     _load_requirement_rows,
+    _load_title_metadata,
     _markdown_to_plain,
     _migrate_legacy_requirement_filenames,
     _plan_legacy_migrations,
     _render_markdown_html,
     _requirement_filename,
     _run_git,
+    _save_title_metadata,
     _status_colour_spec,
+    _title_page_content,
     _validate_rows,
     _PdfDocument,
     plantuml_status,
@@ -93,6 +97,13 @@ def _as_wx_colour(hex_value: str) -> wx.Colour:
         int(hex_value[3:5], 16),
         int(hex_value[5:7], 16),
     )
+
+
+def _readable_text_colour(background: wx.Colour) -> wx.Colour:
+    """Return a high-contrast text colour for ``background``."""
+    red, green, blue = background.GetRed(), background.GetGreen(), background.GetBlue()
+    luminance = 0.299 * red + 0.587 * green + 0.114 * blue
+    return wx.Colour(255, 255, 255) if luminance < 128 else wx.Colour(31, 35, 40)
 
 
 class DocumentationDialog(wx.Dialog):
@@ -326,6 +337,206 @@ class MigrationDialog(wx.Dialog):
         self.CentreOnParent()
 
 
+class TitlePageDialog(wx.Dialog):
+    """Edit the title and fields printed on the PDF title page."""
+
+    def __init__(
+        self,
+        parent,
+        title: str,
+        subtitle: str,
+        fields: list[tuple[str, str]],
+    ):
+        super().__init__(
+            parent,
+            title="Edit Title Page",
+            size=(660, 540),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        heading = wx.FlexGridSizer(cols=2, hgap=8, vgap=6)
+        heading.AddGrowableCol(1, 1)
+        heading.Add(
+            wx.StaticText(panel, label="Title:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL,
+        )
+        self.txt_title = wx.TextCtrl(panel, value=title)
+        heading.Add(self.txt_title, 1, wx.EXPAND)
+        heading.Add(
+            wx.StaticText(panel, label="Subtitle:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL,
+        )
+        self.txt_subtitle = wx.TextCtrl(panel, value=subtitle)
+        heading.Add(self.txt_subtitle, 1, wx.EXPAND)
+        sizer.Add(heading, 0, wx.EXPAND | wx.ALL, 10)
+
+        sizer.Add(
+            wx.StaticText(panel, label="Additional fields:"),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            10,
+        )
+
+        self.grid = wx.grid.Grid(panel)
+        row_count = max(len(fields), 1)
+        self.grid.CreateGrid(row_count, 2)
+        self.grid.SetColLabelValue(0, "Field")
+        self.grid.SetColLabelValue(1, "Value")
+        self.grid.SetColSize(0, 190)
+        self.grid.SetColSize(1, 410)
+        self.grid.SetRowLabelSize(0)
+        for row, (label, value) in enumerate(fields):
+            self.grid.SetCellValue(row, 0, label)
+            self.grid.SetCellValue(row, 1, value)
+        sizer.Add(self.grid, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+
+        field_buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.btn_add_field = wx.Button(panel, label="Add Field")
+        self.btn_remove_field = wx.Button(panel, label="Remove Field")
+        field_buttons.Add(self.btn_add_field, 0, wx.RIGHT, 6)
+        field_buttons.Add(self.btn_remove_field, 0)
+        sizer.Add(field_buttons, 0, wx.ALL, 10)
+
+        hint = wx.StaticText(
+            panel,
+            label=(
+                "Saved to title.yaml and committed. Use File > Generate PDF "
+                "Document... to see the result."
+            ),
+        )
+        hint.SetForegroundColour(wx.Colour(90, 90, 90))
+        sizer.Add(hint, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+
+        panel.SetSizer(sizer)
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(panel, 1, wx.EXPAND)
+        buttons = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+        if buttons:
+            outer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.SetSizer(outer)
+
+        self.Bind(wx.EVT_BUTTON, self._on_add_field, self.btn_add_field)
+        self.Bind(wx.EVT_BUTTON, self._on_remove_field, self.btn_remove_field)
+        self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
+
+        self.CentreOnParent()
+        self.txt_title.SetFocus()
+
+    def _on_add_field(self, event):
+        row = self.grid.GetNumberRows()
+        self.grid.AppendRows(1)
+        self.grid.SetGridCursor(row, 0)
+        self.grid.MakeCellVisible(row, 0)
+        self.grid.SetFocus()
+        self.grid.EnableCellEditControl()
+
+    def _on_remove_field(self, event):
+        row = self.grid.GetGridCursorRow()
+        if row < 0:
+            row = self.grid.GetNumberRows() - 1
+        if row < 0:
+            return
+        if self.grid.GetNumberRows() > 1:
+            self.grid.DeleteRows(row)
+        else:
+            self.grid.SetCellValue(row, 0, "")
+            self.grid.SetCellValue(row, 1, "")
+
+    def _validation_error(self) -> str:
+        seen: set[str] = set()
+        for row in range(self.grid.GetNumberRows()):
+            label = self.grid.GetCellValue(row, 0).strip()
+            value = self.grid.GetCellValue(row, 1).strip()
+            if not label:
+                if value:
+                    return f"Field {row + 1} has a value but no name."
+                continue
+            key = label.lower()
+            if key in seen:
+                return f"Duplicate field name: {label}."
+            seen.add(key)
+        return ""
+
+    def get_metadata(self) -> dict:
+        metadata: dict = {}
+        title = self.txt_title.GetValue().strip()
+        subtitle = self.txt_subtitle.GetValue().strip()
+        if title:
+            metadata["title"] = title
+        if subtitle:
+            metadata["subtitle"] = subtitle
+        fields: dict[str, str] = {}
+        for row in range(self.grid.GetNumberRows()):
+            label = self.grid.GetCellValue(row, 0).strip()
+            value = self.grid.GetCellValue(row, 1).strip()
+            if label and value:
+                fields[label] = value
+        if fields:
+            metadata["fields"] = fields
+        return metadata
+
+    def _on_ok(self, event):
+        if self.grid.IsCellEditControlShown():
+            self.grid.SaveEditControlValue()
+            self.grid.HideCellEditControl()
+        error = self._validation_error()
+        if error:
+            wx.MessageBox(error, "Title Page", wx.OK | wx.ICON_WARNING)
+            return
+        self.EndModal(wx.ID_OK)
+
+
+class MultilineGridCellRenderer(gridlib.GridCellStringRenderer):
+    """Draw newline-separated cell values with one entry per line."""
+
+    def GetBestSize(self, grid, attr, dc, row, col):
+        value = grid.GetCellValue(row, col)
+        dc.SetFont(attr.GetFont() if attr else grid.GetDefaultCellFont())
+        lines = value.splitlines() or [""]
+        width = max(dc.GetTextExtent(line)[0] for line in lines)
+        height = sum(dc.GetTextExtent(line)[1] for line in lines) + 4
+        return wx.Size(width + 8, height)
+
+    def Draw(self, grid, attr, dc, rect, row, col, isSelected):
+        value = grid.GetCellValue(row, col)
+        if "\n" not in value:
+            super().Draw(grid, attr, dc, rect, row, col, isSelected)
+            return
+
+        dc.SetClippingRegion(rect)
+        try:
+            bg = attr.GetBackgroundColour() if attr and attr.HasBackgroundColour() else grid.GetDefaultCellBackgroundColour()
+            if isSelected:
+                bg = wx.SystemSettings.GetColour(wx.SYS_COLOUR_HIGHLIGHT)
+            dc.SetBackgroundMode(wx.SOLID)
+            dc.SetBrush(wx.Brush(bg))
+            dc.SetPen(wx.TRANSPARENT_PEN)
+            dc.DrawRectangle(rect)
+
+            font = attr.GetFont() if attr and attr.HasFont() else grid.GetDefaultCellFont()
+            dc.SetFont(font)
+            dc.SetBackgroundMode(wx.TRANSPARENT)
+            dc.SetTextForeground(_readable_text_colour(bg))
+
+            line_h = dc.GetCharHeight() + 2
+            y = rect.y + 2
+            for line in value.splitlines():
+                if y + line_h > rect.GetBottom() + 1:
+                    break
+                dc.DrawText(line, rect.x + 2, y)
+                y += line_h
+        finally:
+            dc.DestroyClippingRegion()
+
+    def Clone(self):
+        return MultilineGridCellRenderer()
+
+
 class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
     """Render markdown-ish content in grid cells, including simple math images."""
 
@@ -354,7 +565,7 @@ class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
                 return
 
             plain_fallback = _markdown_to_plain(display)
-            text_colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_HIGHLIGHTTEXT) if isSelected else wx.Colour(31, 35, 40)
+            text_colour = _readable_text_colour(bg)
             fg_hex = f"#{text_colour.GetRed():02X}{text_colour.GetGreen():02X}{text_colour.GetBlue():02X}"
             bg_hex = f"#{bg.GetRed():02X}{bg.GetGreen():02X}{bg.GetBlue():02X}"
             html_text = _render_markdown_html(display, fg_override=fg_hex)
@@ -387,7 +598,7 @@ class MarkdownGridCellRenderer(gridlib.GridCellRenderer):
                     self._html.Render(4, 3)
                 except Exception:
                     mdc.Clear()
-                    mdc.SetTextForeground(wx.SystemSettings.GetColour(wx.SYS_COLOUR_HIGHLIGHTTEXT) if isSelected else wx.Colour(31, 35, 40))
+                    mdc.SetTextForeground(_readable_text_colour(bg))
                     mdc.DrawLabel(plain_fallback, wx.Rect(4, 3, max(1, rect.width - 8), max(1, rect.height - 6)), wx.ALIGN_LEFT | wx.ALIGN_TOP)
                 finally:
                     mdc.SelectObject(wx.NullBitmap)
@@ -567,6 +778,7 @@ class RequirementsEditor(wx.Frame):
         self.mi_import_csv = file_menu.Append(wx.ID_ANY, "Import CSV...\tCtrl+I")
         self.mi_export_csv = file_menu.Append(wx.ID_ANY, "Export CSV...\tCtrl+Shift+E")
         self.mi_generate_pdf = file_menu.Append(wx.ID_ANY, "Generate PDF Document...")
+        self.mi_edit_title_page = file_menu.Append(wx.ID_ANY, "Edit Title Page...")
         file_menu.AppendSeparator()
         self.mi_save = file_menu.Append(wx.ID_ANY, "Save and Commit\tCtrl+S")
         menu_bar.Append(file_menu, "&File")
@@ -618,6 +830,7 @@ class RequirementsEditor(wx.Frame):
             (self.mi_import_csv, self.on_import_csv),
             (self.mi_export_csv, self.on_export_csv),
             (self.mi_generate_pdf, self.on_generate_pdf),
+            (self.mi_edit_title_page, self.on_edit_title_page),
             (self.mi_save, self.on_save_changes),
             (self.mi_add_row, self.on_add_row),
             (self.mi_dup_row, self.on_duplicate_row),
@@ -654,6 +867,7 @@ class RequirementsEditor(wx.Frame):
             self.mi_import_csv,
             self.mi_export_csv,
             self.mi_generate_pdf,
+            self.mi_edit_title_page,
             self.mi_save,
             self.mi_add_row,
             self.mi_dup_row,
@@ -890,7 +1104,7 @@ class RequirementsEditor(wx.Frame):
                 wx.OK | wx.ICON_ERROR,
             )
             return
-        if not self._initialize_repository(path):
+        if not self._initialize_repository(path, title_metadata=DEMO_SAMPLE_TITLE):
             return
 
         rows = []
@@ -930,9 +1144,11 @@ class RequirementsEditor(wx.Frame):
             return
         self._open_repo(path)
 
-    def _initialize_repository(self, path: str) -> bool:
+    def _initialize_repository(
+        self, path: str, title_metadata: dict | None = None
+    ) -> bool:
         try:
-            result = _initialize_repository(path)
+            result = _initialize_repository(path, title_metadata=title_metadata)
         except OSError as exc:
             wx.MessageBox(f"Failed to create repository:\n{exc}", "Create Error", wx.OK | wx.ICON_ERROR)
             return False
@@ -1076,9 +1292,9 @@ class RequirementsEditor(wx.Frame):
     def _get_cell_display_value(self, row_dict: dict, col_name: str) -> str:
         req_id = row_dict["values"].get("id", "").strip()
         if col_name == "parents":
-            return ", ".join(self._get_parents_for(req_id))
+            return "\n".join(self._get_parents_for(req_id))
         if col_name == "children":
-            return ", ".join(self._get_children_for(req_id))
+            return "\n".join(self._get_children_for(req_id))
         return row_dict["values"].get(col_name, "")
 
     def _is_custom_column(self, col_name: str) -> bool:
@@ -1410,7 +1626,14 @@ class RequirementsEditor(wx.Frame):
             return
         row = event.GetRow()
         if 0 <= row < len(self.filtered_indices):
-            self._select_tree_item(self.filtered_indices[row])
+            self._syncing_selection = True
+            try:
+                last_col = max(self.grid.GetNumberCols() - 1, 0)
+                self.grid.SelectBlock(row, 0, row, last_col, False)
+                self._select_tree_item(self.filtered_indices[row])
+            finally:
+                self._syncing_selection = False
+            self._update_status_bar()
         event.Skip()
 
     def on_expand_tree(self, event):
@@ -1456,6 +1679,10 @@ class RequirementsEditor(wx.Frame):
         self.grid.SetCellFont(grid_r, c_idx, font)
         self.grid.SetCellAlignment(grid_r, c_idx, wx.ALIGN_LEFT, wx.ALIGN_TOP)
 
+        # id and status must stay on a single line; never auto-wrap them.
+        if col_name in ("id", "status"):
+            self.grid.SetCellRenderer(grid_r, c_idx, gridlib.GridCellStringRenderer())
+
         colour_spec = _status_colour_spec(status or (val if col_name == "status" else ""))
         self.grid.SetCellBackgroundColour(grid_r, c_idx, _as_wx_colour(colour_spec["row"]))
         self.grid.SetCellTextColour(grid_r, c_idx, wx.Colour(31, 35, 40))
@@ -1465,6 +1692,8 @@ class RequirementsEditor(wx.Frame):
             self.grid.SetReadOnly(grid_r, c_idx, True)
 
         if col_name in ("id", "parents", "children"):
+            if col_name in ("parents", "children"):
+                self.grid.SetCellRenderer(grid_r, c_idx, MultilineGridCellRenderer())
             self.grid.SetReadOnly(grid_r, c_idx, True)
             return
 
@@ -1506,9 +1735,14 @@ class RequirementsEditor(wx.Frame):
                     continue
                 col_w = max(60, self.grid.GetColSize(c_idx))
                 chars_per_line = max(12, col_w // 7)
-                wrapped = 0
-                for ln in str(text).splitlines() or [""]:
-                    wrapped += max(1, (len(ln) + chars_per_line - 1) // chars_per_line)
+                if col_name in ("id", "status"):
+                    # These columns are rendered without wrapping, so they always
+                    # occupy exactly one line regardless of width.
+                    wrapped = 1
+                else:
+                    wrapped = 0
+                    for ln in str(text).splitlines() or [""]:
+                        wrapped += max(1, (len(ln) + chars_per_line - 1) // chars_per_line)
                 # Markdown/math content tends to be taller.
                 if col_name in ("title", "notes", "rationale"):
                     if "$$" in text:
@@ -2025,6 +2259,51 @@ class RequirementsEditor(wx.Frame):
             wx.OK | wx.ICON_INFORMATION,
         )
 
+    def on_edit_title_page(self, event):
+        if not self.repo_path:
+            return
+
+        title, subtitle, fields = _title_page_content(
+            _load_title_metadata(self.repo_path)
+        )
+        dialog = TitlePageDialog(self, title, subtitle, fields)
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        metadata = dialog.get_metadata()
+        dialog.Destroy()
+
+        try:
+            result = _save_title_metadata(self.repo_path, metadata)
+        except OSError as exc:
+            wx.MessageBox(
+                f"Failed to save title page:\n{exc}",
+                "Save Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return
+        if not result.ok:
+            wx.MessageBox(
+                f"Failed to commit title page:\n{result.message}",
+                "Save Error",
+                wx.OK | wx.ICON_ERROR,
+            )
+            return
+
+        if result.changed:
+            detail = f" ({result.commit_hash})." if result.commit_hash else "."
+            wx.MessageBox(
+                "Title page saved and committed" + detail,
+                "Saved",
+                wx.OK | wx.ICON_INFORMATION,
+            )
+        else:
+            wx.MessageBox(
+                "No changes to commit.",
+                "Saved",
+                wx.OK | wx.ICON_INFORMATION,
+            )
+
     def on_import_csv(self, event):
         if not self.repo_path:
             return
@@ -2127,7 +2406,7 @@ class RequirementsEditor(wx.Frame):
 
                 parents_raw = row_map.get("parents", "")
                 if parents_raw:
-                    for p in parents_raw.split(","):
+                    for p in re.split(r"[,\n]+", parents_raw):
                         p_clean = p.strip()
                         if p_clean and p_clean != req_id:
                             pending_parent_links.append((req_id, p_clean))
@@ -2186,6 +2465,10 @@ class RequirementsEditor(wx.Frame):
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     app = wx.App(False)
+    # wxGTK occasionally emits a harmless debug message when the menu bar gets
+    # a spurious focus-out event (e.g. on the first click into the grid).  Keep
+    # warnings and errors, but hide debug-level noise.
+    wx.Log.SetLogLevel(wx.LOG_Warning)
     frame = RequirementsEditor(initial_repo_path=args[0] if args else None)
     frame.Show()
     app.MainLoop()

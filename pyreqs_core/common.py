@@ -20,6 +20,9 @@ KNOWN_META_KEYS = {"id", "title", "reference", "status", "rationale", "parents",
 REQUIREMENT_FILE_PREFIX = "REQ_"
 REQUIREMENT_FILE_SUFFIX = ".yaml"
 
+# Optional title-page metadata stored in the repository root.
+TITLE_FILE_NAMES = {"title.yaml", "title.yml"}
+
 STATUS_COLOURS = {
     "Draft": {
         "row": "#FFF8E6",
@@ -207,3 +210,17 @@ DEMO_SAMPLE_PARENT_LINKS = [
     ("REQ-005", "REQ-002"),
     ("REQ-006", "REQ-002"),
 ]
+
+DEMO_SAMPLE_TITLE = {
+    "title": "Mission Control Requirements",
+    "subtitle": "Demo requirements repository for pyreqs",
+    "version": "1.0",
+    "date": "2026-12-01",
+    "author": "Systems Engineering",
+    "classification": "Internal",
+    "fields": {
+        "Document ID": "MC-REQ-DEMO",
+        "Project Code": "MC-42",
+        "Approval": "Pending review",
+    },
+}
