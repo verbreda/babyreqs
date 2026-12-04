@@ -6,8 +6,8 @@ and export.
 
 ## Features
 
-- Grid + hierarchy tree with status colours, toolbar status visibility toggles,
-  filtering (including root/leaf requirements) and custom columns
+- Grid + hierarchy tree with status colours, status visibility and root/leaf
+  filter toggles, filtering and custom columns
 - Markdown editing with math (`$...$`, `$$...$$`) and locally rendered
   PlantUML diagrams
 - Atomic saves with a diff preview and custom commit messages

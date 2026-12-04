@@ -70,9 +70,10 @@ columns are stored as additional top-level keys.
   hidden. Use the toolbar's **Deleted** toggle to show deleted requirements.
   The same filters apply to the grid and hierarchy tree.
 - The text filter matches every displayed column. Use the filter column list
-  to restrict it to one column, or choose **No Parents (roots)** or
-  **No Children (leaves)** to find top-level or childless requirements.
-  Text typed alongside one of those choices further narrows the result.
+  to restrict it to one column.
+- The toolbar's **Roots** and **Leaves** buttons narrow the grid to top-level
+  and/or childless requirements. Select either or both; any text filter also
+  applies to the result.
 - The hierarchy tree on the left stays in sync with grid selection.
 
 ## Saving and history

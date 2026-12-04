@@ -87,9 +87,7 @@ from pyreqs_core import (
 )
 
 
-FILTER_ROOTS = "No Parents (roots)"
-FILTER_LEAVES = "No Children (leaves)"
-FILTER_SPECIALS = (FILTER_ROOTS, FILTER_LEAVES)
+HIERARCHY_FILTERS = ("Roots", "Leaves")
 
 
 def _as_wx_colour(hex_value: str) -> wx.Colour:
@@ -630,6 +628,12 @@ class RequirementsEditor(wx.Frame):
             for status in STATUS_CHOICES
         }
         self.status_toggle_buttons: dict[str, wx.ToggleButton] = {}
+        # Hierarchy filters used by the toolbar toggle buttons. Both off shows
+        # every requirement; selecting Roots and/or Leaves narrows the view.
+        self.hierarchy_visible: dict[str, bool] = {
+            name: False for name in HIERARCHY_FILTERS
+        }
+        self.hierarchy_toggle_buttons: dict[str, wx.ToggleButton] = {}
         self.toolbar_action_ids: list[int] = []
 
         self.db_columns: list[str] = list(self.BASE_COLUMNS)
@@ -919,6 +923,26 @@ class RequirementsEditor(wx.Frame):
             self.toolbar.AddControl(button)
             self.status_toggle_buttons[status] = button
 
+        # Hierarchy filters. Roots/Leaves are selectors; use either or both to
+        # restrict the view to top-level and/or childless requirements.
+        self.toolbar.AddSeparator()
+        hierarchy_label = wx.StaticText(self.toolbar, label="Hierarchy:")
+        hierarchy_label.SetToolTip("Show only roots and/or leaves")
+        self.toolbar.AddControl(hierarchy_label)
+        for name in HIERARCHY_FILTERS:
+            button = wx.ToggleButton(self.toolbar, label=name)
+            button.SetValue(self.hierarchy_visible[name])
+            description = "no parents" if name == "Roots" else "no children"
+            button.SetToolTip(f"Show only requirements with {description}")
+            button.Bind(
+                wx.EVT_TOGGLEBUTTON,
+                lambda evt, kind=name: self._on_hierarchy_toggle(
+                    kind, bool(evt.GetEventObject().GetValue())
+                ),
+            )
+            self.toolbar.AddControl(button)
+            self.hierarchy_toggle_buttons[name] = button
+
         # Filter controls sit to the right of the status toggles.
         self.toolbar.AddSeparator()
         add_action(
@@ -968,6 +992,8 @@ class RequirementsEditor(wx.Frame):
         for tool_id in self.toolbar_action_ids:
             self.toolbar.EnableTool(tool_id, enabled)
         for button in self.status_toggle_buttons.values():
+            button.Enable(enabled)
+        for button in self.hierarchy_toggle_buttons.values():
             button.Enable(enabled)
 
     # ------------------------------------------------------------------
@@ -1270,7 +1296,7 @@ class RequirementsEditor(wx.Frame):
         self.display_columns = list(self.db_columns) + list(self.VIRTUAL_COLUMNS)
 
         prev_choice = self.choice_filter_col.GetStringSelection()
-        filter_items = ["All Columns"] + self.display_columns + list(FILTER_SPECIALS)
+        filter_items = ["All Columns"] + self.display_columns
         self.choice_filter_col.Clear()
         self.choice_filter_col.AppendItems(filter_items)
         if prev_choice in filter_items:
@@ -1355,11 +1381,34 @@ class RequirementsEditor(wx.Frame):
     def _on_status_toggle(self, status: str, visible: bool):
         self._set_status_visible(status, visible)
 
+    def _set_hierarchy_visible(self, name: str, visible: bool, refresh: bool = True):
+        if name not in self.hierarchy_visible:
+            return
+        visible = bool(visible)
+        self.hierarchy_visible[name] = visible
+
+        button = self.hierarchy_toggle_buttons.get(name)
+        if button is not None and bool(button.GetValue()) != visible:
+            button.SetValue(visible)
+
+        if refresh:
+            self._refresh_grid_view()
+
+    def _on_hierarchy_toggle(self, name: str, visible: bool):
+        self._set_hierarchy_visible(name, visible)
+
+    def _clear_hierarchy_filters(self, refresh: bool = True):
+        for name in HIERARCHY_FILTERS:
+            self._set_hierarchy_visible(name, False, refresh=False)
+        if refresh:
+            self._refresh_grid_view()
+
     def _reset_filters(self):
         """Restore the default filters, e.g. when another repository is opened."""
         self._filter_timer.Stop()
         self.txt_search.ChangeValue("")
         self.choice_filter_col.SetSelection(0)
+        self._clear_hierarchy_filters(refresh=False)
         for status in STATUS_CHOICES:
             visible = status not in ("Deleted", "Deferred")
             self.status_visible[status] = visible
@@ -1372,6 +1421,10 @@ class RequirementsEditor(wx.Frame):
         if data_idx not in self.filtered_indices:
             if not self._is_row_status_visible(self.rows[data_idx]):
                 self._set_status_visible(self._status_key(self.rows[data_idx]), True)
+            if data_idx not in self.filtered_indices and any(
+                self.hierarchy_visible.values()
+            ):
+                self._clear_hierarchy_filters()
             if data_idx not in self.filtered_indices:
                 self._filter_timer.Stop()
                 self.txt_search.ChangeValue("")
@@ -1410,7 +1463,9 @@ class RequirementsEditor(wx.Frame):
         self._md_cell_cache.clear()
         search_term = self.txt_search.GetValue().strip().lower()
         filter_col = self.choice_filter_col.GetStringSelection()
-        special_filter = filter_col in FILTER_SPECIALS
+        show_roots = self.hierarchy_visible.get("Roots", False)
+        show_leaves = self.hierarchy_visible.get("Leaves", False)
+        hierarchy_filter = show_roots or show_leaves
 
         # Filter indices
         indices = []
@@ -1418,22 +1473,12 @@ class RequirementsEditor(wx.Frame):
             row_dict = self.rows[idx]
             if not self._is_row_status_visible(row_dict):
                 continue
-            if special_filter:
+            if hierarchy_filter:
                 req_id = row_dict["values"].get("id", "").strip()
-                related = (
-                    self._get_parents_for(req_id)
-                    if filter_col == FILTER_ROOTS
-                    else self._get_children_for(req_id)
-                )
-                if related:
+                is_root = not self._get_parents_for(req_id)
+                is_leaf = not self._get_children_for(req_id)
+                if not ((show_roots and is_root) or (show_leaves and is_leaf)):
                     continue
-                if search_term and not any(
-                    search_term in self._get_cell_display_value(row_dict, c).lower()
-                    for c in self.display_columns
-                ):
-                    continue
-                indices.append(idx)
-                continue
             if not search_term:
                 indices.append(idx)
                 continue
@@ -2572,12 +2617,17 @@ class RequirementsEditor(wx.Frame):
         self._filter_timer.Stop()
         self.txt_search.SetValue("")
         self.choice_filter_col.SetSelection(0)
+        self._clear_hierarchy_filters(refresh=False)
         self._refresh_grid_view()
 
     def _on_escape(self, event):
         if self.grid.IsCellEditControlShown():
             self.grid.HideCellEditControl()
-        elif self.txt_search.GetValue() or self.choice_filter_col.GetSelection() > 0:
+        elif (
+            self.txt_search.GetValue()
+            or self.choice_filter_col.GetSelection() > 0
+            or any(self.hierarchy_visible.values())
+        ):
             self._on_clear_filter(None)
 
     def on_close(self, event):
