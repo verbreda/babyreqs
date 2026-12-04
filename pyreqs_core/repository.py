@@ -18,6 +18,7 @@ import yaml
 
 from .common import (
     BASE_COLUMNS,
+    DEFAULT_TITLE_METADATA,
     KNOWN_META_KEYS,
     REQUIREMENT_FILE_PREFIX,
     REQUIREMENT_FILE_SUFFIX,
@@ -736,10 +737,11 @@ _migrate_legacy_requirement_filenames = migrate_legacy_requirement_filenames
 def initialize_repository(
     path: str, title_metadata: dict | None = None
 ) -> CommitResult:
-    """Create a new git repository containing a README, committed cleanly.
+    """Create a new git repository containing a README and example title file.
 
-    ``title_metadata`` optionally writes an example ``title.yaml`` alongside the
-    README; both files are included in the initial commit.
+    ``title_metadata`` overrides the example ``title.yaml`` contents; when it is
+    omitted, a generic template is written. Both files are included in the
+    initial commit.
     """
 
     os.makedirs(path, exist_ok=False)
@@ -751,17 +753,16 @@ def initialize_repository(
         )
 
     initial_paths = ["README.md"]
-    if title_metadata:
-        title_path = os.path.join(path, "title.yaml")
-        with open(title_path, "w", encoding="utf-8", newline="\n") as handle:
-            yaml.safe_dump(
-                title_metadata,
-                handle,
-                sort_keys=False,
-                allow_unicode=True,
-                default_flow_style=False,
-            )
-        initial_paths.append("title.yaml")
+    title_path = os.path.join(path, "title.yaml")
+    with open(title_path, "w", encoding="utf-8", newline="\n") as handle:
+        yaml.safe_dump(
+            title_metadata or DEFAULT_TITLE_METADATA,
+            handle,
+            sort_keys=False,
+            allow_unicode=True,
+            default_flow_style=False,
+        )
+    initial_paths.append("title.yaml")
 
     initialized = run_git(path, "init", "-q", "-b", "main")
     if initialized.returncode != 0:

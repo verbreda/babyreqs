@@ -658,7 +658,13 @@ class RequirementsEditor(wx.Frame):
         self._tree_has_been_populated: bool = False
         self.tree_visible: bool = True
         self.tree_sash_pos: int = self.TREE_SASH_WIDTH
-        self.show_deleted: bool = False
+        # Status visibility filters used by the toolbar toggle buttons.
+        self.status_visible: dict[str, bool] = {
+            status: status not in ("Deleted", "Deferred")
+            for status in STATUS_CHOICES
+        }
+        self.status_toggle_buttons: dict[str, wx.ToggleButton] = {}
+        self.toolbar_action_ids: list[int] = []
 
         self.db_columns: list[str] = list(self.BASE_COLUMNS)
         self.custom_columns: list[str] = []
@@ -684,29 +690,7 @@ class RequirementsEditor(wx.Frame):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
 
         self._build_menu_bar()
-
-        # Search / Filter Bar
-        filter_bar = wx.BoxSizer(wx.HORIZONTAL)
-
-        filter_bar.Add(wx.StaticText(panel, label="Filter:"), 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 5)
-        self.txt_search = wx.TextCtrl(panel, size=(240, -1))
-        self.txt_search.SetHint("Type to filter requirements...")
-        self._filter_timer = wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, self._on_filter_timer, self._filter_timer)
-        self.txt_search.Bind(wx.EVT_TEXT, self._on_filter_changed)
-
-        filter_bar.Add(self.txt_search, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        filter_bar.Add(wx.StaticText(panel, label="Column:"), 0, wx.LEFT | wx.ALIGN_CENTER_VERTICAL, 5)
-
-        self.choice_filter_col = wx.Choice(panel, choices=["All Columns"])
-        self.choice_filter_col.SetSelection(0)
-        self.choice_filter_col.Bind(wx.EVT_CHOICE, lambda evt: self._refresh_grid_view())
-        filter_bar.Add(self.choice_filter_col, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-
-        self.lbl_match_count = wx.StaticText(panel, label="")
-        filter_bar.AddStretchSpacer(1)
-        filter_bar.Add(self.lbl_match_count, 0, wx.RIGHT | wx.ALIGN_CENTER_VERTICAL, 8)
-        main_sizer.Add(filter_bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
+        self._build_toolbar()
 
         # Split view: requirement hierarchy tree on the left, grid on the right.
         self.splitter = wx.SplitterWindow(panel, style=wx.SP_LIVE_UPDATE)
@@ -771,7 +755,7 @@ class RequirementsEditor(wx.Frame):
 
         file_menu = wx.Menu()
         self.mi_open = file_menu.Append(wx.ID_ANY, "Open Repository...\tCtrl+O")
-        self.mi_new_empty = file_menu.Append(wx.ID_ANY, "New Empty Repository...\tCtrl+N")
+        self.mi_new_empty = file_menu.Append(wx.ID_ANY, "Create New Repository...\tCtrl+N")
         self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create Demo Requirements Repository...")
         self.mi_migrate_legacy = file_menu.Append(wx.ID_ANY, "Migrate Legacy Requirement Files...")
         file_menu.AppendSeparator()
@@ -804,13 +788,6 @@ class RequirementsEditor(wx.Frame):
         )
         self.mi_expand_tree = view_menu.Append(wx.ID_ANY, "Expand Tree")
         self.mi_collapse_tree = view_menu.Append(wx.ID_ANY, "Collapse Tree")
-        view_menu.AppendSeparator()
-        self.mi_show_deleted = view_menu.Append(
-            wx.ID_ANY, "Show Deleted Requirements", kind=wx.ITEM_CHECK
-        )
-        view_menu.AppendSeparator()
-        self.mi_focus_filter = view_menu.Append(wx.ID_ANY, "Focus Filter\tCtrl+F")
-        self.mi_clear_filter = view_menu.Append(wx.ID_ANY, "Clear Filter")
         menu_bar.Append(view_menu, "&View")
 
         help_menu = wx.Menu()
@@ -820,7 +797,6 @@ class RequirementsEditor(wx.Frame):
 
         self.SetMenuBar(menu_bar)
         self.mi_toggle_tree.Check(self.tree_visible)
-        self.mi_show_deleted.Check(self.show_deleted)
 
         bindings = (
             (self.mi_open, self.on_open_repository),
@@ -840,11 +816,8 @@ class RequirementsEditor(wx.Frame):
             (self.mi_remove_column, self.on_remove_custom_column),
             (self.mi_reload, self.on_reload),
             (self.mi_toggle_tree, self.on_toggle_tree),
-            (self.mi_show_deleted, self.on_toggle_show_deleted),
             (self.mi_expand_tree, self.on_expand_tree),
             (self.mi_collapse_tree, self.on_collapse_tree),
-            (self.mi_focus_filter, self._focus_search),
-            (self.mi_clear_filter, self._on_clear_filter),
             (self.mi_documentation, self.on_show_documentation),
             (self.mi_plantuml_status, self.on_plantuml_status),
         )
@@ -878,8 +851,141 @@ class RequirementsEditor(wx.Frame):
             self.mi_add_column,
             self.mi_remove_column,
             self.mi_reload,
-            self.mi_clear_filter,
         )
+
+    def _build_toolbar(self):
+        self.toolbar = wx.ToolBar(self, style=wx.TB_HORIZONTAL | wx.TB_FLAT)
+        self.toolbar.SetToolBitmapSize(wx.Size(16, 16))
+
+        def bitmap(art_id):
+            return wx.ArtProvider.GetBitmap(art_id, wx.ART_TOOLBAR, wx.Size(16, 16))
+
+        def add_action(art_id, label, help_text, handler, requires_repo=True):
+            tool = self.toolbar.AddTool(
+                wx.ID_ANY, label, bitmap(art_id), shortHelp=help_text
+            )
+            self.Bind(wx.EVT_TOOL, handler, id=tool.GetId())
+            if requires_repo:
+                self.toolbar_action_ids.append(tool.GetId())
+            return tool
+
+        def add_check(art_id, label, help_text, checked):
+            tool = self.toolbar.AddCheckTool(
+                wx.ID_ANY, label, bitmap(art_id), shortHelp=help_text
+            )
+            self.toolbar.ToggleTool(tool.GetId(), bool(checked))
+            return tool
+
+        # Edit commands.
+        add_action(
+            wx.ART_PLUS,
+            "Add Row",
+            "Add a new requirement row",
+            self.on_add_row,
+        )
+        add_action(
+            wx.ART_COPY,
+            "Duplicate Row",
+            "Duplicate the selected requirement",
+            self.on_duplicate_row,
+        )
+        add_action(
+            wx.ART_DELETE,
+            "Delete Selected",
+            "Mark the selected requirement deleted",
+            self.on_delete_row,
+        )
+        add_action(
+            wx.ART_EDIT,
+            "Edit Text",
+            "Edit the selected requirement text",
+            self.on_edit_text,
+        )
+        add_action(
+            wx.ART_GO_TO_PARENT,
+            "Edit Parents",
+            "Edit the selected requirement's parents",
+            lambda evt: self.on_edit_relations("parents"),
+        )
+        add_action(
+            wx.ART_GO_DOWN,
+            "Edit Children",
+            "Edit the selected requirement's children",
+            lambda evt: self.on_edit_relations("children"),
+        )
+        self.toolbar.AddSeparator()
+
+        # View commands.
+        self.tool_toggle_tree = add_check(
+            wx.ART_LIST_VIEW,
+            "Show Tree",
+            "Show or hide the requirement tree",
+            self.tree_visible,
+        )
+        self.Bind(wx.EVT_TOOL, self.on_toggle_tree, id=self.tool_toggle_tree.GetId())
+        add_action(
+            wx.ART_GO_FORWARD,
+            "Expand Tree",
+            "Expand all tree nodes",
+            self.on_expand_tree,
+            requires_repo=False,
+        )
+        add_action(
+            wx.ART_GO_BACK,
+            "Collapse Tree",
+            "Collapse all tree nodes",
+            self.on_collapse_tree,
+            requires_repo=False,
+        )
+
+        # Status filters. Deleted and Deferred start hidden.
+        self.toolbar.AddSeparator()
+        status_label = wx.StaticText(self.toolbar, label="Status:")
+        status_label.SetToolTip("Show or hide requirements by status")
+        self.toolbar.AddControl(status_label)
+        for status in STATUS_CHOICES:
+            button = wx.ToggleButton(self.toolbar, label=status)
+            button.SetValue(self.status_visible[status])
+            button.SetToolTip(f"Show requirements with status: {status}")
+            button.Bind(
+                wx.EVT_TOGGLEBUTTON,
+                lambda evt, name=status: self._on_status_toggle(
+                    name, bool(evt.GetEventObject().GetValue())
+                ),
+            )
+            self.toolbar.AddControl(button)
+            self.status_toggle_buttons[status] = button
+
+        # Filter controls sit to the right of the status toggles.
+        self.toolbar.AddSeparator()
+        add_action(
+            wx.ART_CROSS_MARK,
+            "Clear Filter",
+            "Clear the current filter",
+            self._on_clear_filter,
+        )
+
+        self._filter_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_filter_timer, self._filter_timer)
+
+        self.txt_search = wx.TextCtrl(self.toolbar, size=(190, -1))
+        self.txt_search.SetHint("Filter requirements...")
+        self.txt_search.SetToolTip("Filter requirements")
+        self.txt_search.Bind(wx.EVT_TEXT, self._on_filter_changed)
+        self.toolbar.AddControl(self.txt_search)
+
+        self.choice_filter_col = wx.Choice(
+            self.toolbar, choices=["All Columns"], size=(140, -1)
+        )
+        self.choice_filter_col.SetSelection(0)
+        self.choice_filter_col.SetToolTip("Filter by column")
+        self.choice_filter_col.Bind(
+            wx.EVT_CHOICE, lambda evt: self._refresh_grid_view()
+        )
+        self.toolbar.AddControl(self.choice_filter_col)
+
+        self.toolbar.Realize()
+        self.SetToolBar(self.toolbar)
 
     def _bind_shortcuts(self):
         id_esc = wx.NewIdRef()
@@ -896,6 +1002,10 @@ class RequirementsEditor(wx.Frame):
             ctrl.Enable(enabled)
         for item in self.repo_action_menu_items:
             item.Enable(enabled)
+        for tool_id in self.toolbar_action_ids:
+            self.toolbar.EnableTool(tool_id, enabled)
+        for button in self.status_toggle_buttons.values():
+            button.Enable(enabled)
 
     # ------------------------------------------------------------------
     # Context menus
@@ -1314,13 +1424,33 @@ class RequirementsEditor(wx.Frame):
             for col in self.custom_columns:
                 row["values"].setdefault(col, "")
 
-    @staticmethod
-    def _is_deleted_row(row_dict: dict) -> bool:
-        return row_dict["values"].get("status", "").strip().lower() == "deleted"
+    def _status_key(self, row_dict: dict) -> str:
+        """Return the canonical status for a row, treating blanks as Draft."""
+        status = row_dict["values"].get("status", "").strip()
+        if not status:
+            return "Draft"
+        for choice in STATUS_CHOICES:
+            if status.lower() == choice.lower():
+                return choice
+        return status
 
-    def on_toggle_show_deleted(self, event):
-        self.show_deleted = bool(self.mi_show_deleted.IsChecked())
+    def _is_row_status_visible(self, row_dict: dict) -> bool:
+        return self.status_visible.get(self._status_key(row_dict), True)
+
+    def _set_status_visible(self, status: str, visible: bool):
+        if status not in self.status_visible:
+            return
+        visible = bool(visible)
+        self.status_visible[status] = visible
+
+        button = self.status_toggle_buttons.get(status)
+        if button is not None and bool(button.GetValue()) != visible:
+            button.SetValue(visible)
+
         self._refresh_grid_view()
+
+    def _on_status_toggle(self, status: str, visible: bool):
+        self._set_status_visible(status, visible)
 
     def _sort_key(self, val: str):
         if val == "":
@@ -1343,7 +1473,7 @@ class RequirementsEditor(wx.Frame):
         indices = []
         for idx in range(len(self.rows)):
             row_dict = self.rows[idx]
-            if not self.show_deleted and self._is_deleted_row(row_dict):
+            if not self._is_row_status_visible(row_dict):
                 continue
             if not search_term:
                 indices.append(idx)
@@ -1399,7 +1529,6 @@ class RequirementsEditor(wx.Frame):
             self.grid.EndBatch()
             self._suppress_cell_event = False
 
-        self.lbl_match_count.SetLabel(f"Showing {len(self.filtered_indices)} of {len(self.rows)}")
         self._refresh_tree_view()
         self._update_status_bar()
 
@@ -1451,10 +1580,17 @@ class RequirementsEditor(wx.Frame):
 
     def _tree_label(self, data_idx: int) -> str:
         vals = self.rows[data_idx]["values"]
-        req_id = vals.get("id", "").strip() or "(no id)"
-        title = vals.get("title", "").strip() or "(Untitled)"
-        status = vals.get("status", "").strip() or "Draft"
-        return f"{req_id} — {title}  [{status}]"
+
+        def clean(key: str, fallback: str) -> str:
+            # Collapse embedded whitespace/newlines so a multi-line title or
+            # stray double spaces don't add gaps inside the tree label.
+            text = " ".join(str(vals.get(key, "")).split())
+            return text or fallback
+
+        req_id = clean("id", "(no id)")
+        title = clean("title", "(Untitled)")
+        status = clean("status", "Draft")
+        return f"{req_id} — {title} [{status}]"
 
     def _refresh_tree_view(self):
         """Rebuild the parent/child hierarchy from the in-memory rows."""
@@ -1474,6 +1610,8 @@ class RequirementsEditor(wx.Frame):
 
             code_to_index: dict[str, int] = {}
             for idx, row in enumerate(self.rows):
+                if not self._is_row_status_visible(row):
+                    continue
                 req_id = row["values"].get("id", "").strip()
                 if req_id:
                     code_to_index.setdefault(req_id, idx)
@@ -1657,6 +1795,7 @@ class RequirementsEditor(wx.Frame):
                 self.tree_sash_pos = self.splitter.GetSashPosition()
                 self.splitter.Unsplit(self.tree_panel)
         self.mi_toggle_tree.Check(self.tree_visible)
+        self.toolbar.ToggleTool(self.tool_toggle_tree.GetId(), self.tree_visible)
         wx.CallAfter(self._auto_stretch_columns)
 
     def _on_tree_sash_changed(self, event):
@@ -1762,7 +1901,8 @@ class RequirementsEditor(wx.Frame):
 
     def _update_status_bar(self):
         total = len(self.rows)
-        self.SetStatusText(f"Total: {total} requirement{'s' if total != 1 else ''}", 0)
+        shown = len(self.filtered_indices)
+        self.SetStatusText(f"Showing {shown} of {total}", 0)
 
         s_counts = {s: 0 for s in STATUS_CHOICES}
         for r in self.rows:
@@ -2430,11 +2570,6 @@ class RequirementsEditor(wx.Frame):
         dialog = DocumentationDialog(self)
         dialog.ShowModal()
         dialog.Destroy()
-
-    def _focus_search(self, event):
-        if self.txt_search.IsEnabled():
-            self.txt_search.SetFocus()
-            self.txt_search.SelectAll()
 
     def _on_filter_changed(self, event):
         # Debounce grid rebuilds while the user types.

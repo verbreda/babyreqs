@@ -211,6 +211,18 @@ DEMO_SAMPLE_PARENT_LINKS = [
     ("REQ-006", "REQ-002"),
 ]
 
+DEFAULT_TITLE_METADATA = {
+    "title": "Requirements",
+    "subtitle": "Requirements repository",
+    "version": "1.0",
+    "author": "",
+    "classification": "Internal",
+    "fields": {
+        "Document ID": "REQ-DOC-001",
+        "Approval": "Draft",
+    },
+}
+
 DEMO_SAMPLE_TITLE = {
     "title": "Mission Control Requirements",
     "subtitle": "Demo requirements repository for pyreqs",

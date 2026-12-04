@@ -6,7 +6,8 @@ and export.
 
 ## Features
 
-- Grid + hierarchy tree with status colours, filtering and custom columns
+- Grid + hierarchy tree with status colours, toolbar status visibility toggles,
+  filtering and custom columns
 - Markdown editing with math (`$...$`, `$$...$$`) and locally rendered
   PlantUML diagrams
 - Atomic saves with a diff preview and custom commit messages
@@ -88,11 +89,11 @@ owner: Systems
 Only files named `REQ_*.yaml` with an `id` are editable. Files that match the
 name but cannot be parsed are reported as warnings and preserved unchanged.
 
-An optional `title.yaml` in the repository root supplies title-page fields for
-PDF exports. `title` and `subtitle` are used as the heading; other keys (or a
-nested `fields:` mapping) are printed as labelled values. Use
-**File > Edit Title Page...** in the GUI to edit these fields; saving writes
-and commits `title.yaml`.
+New repositories include an example `title.yaml` in the repository root. It
+supplies title-page fields for PDF exports. `title` and `subtitle` are used as
+the heading; other keys (or a nested `fields:` mapping) are printed as labelled
+values. Use **File > Edit Title Page...** in the GUI to edit these fields;
+saving writes and commits `title.yaml`.
 
 ## Development
 

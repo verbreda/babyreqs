@@ -13,6 +13,7 @@ from unittest.mock import patch
 import yaml
 
 from pyreqs_core import (
+    DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
     RequirementWriteTransaction,
     _build_requirements_pdf,
@@ -238,13 +239,21 @@ class RepositoryTests(unittest.TestCase):
             "notes.txt", _git(self.repo, "status", "--porcelain").stdout
         )
 
-    def test_initialize_repository_commits_readme_only(self):
+    def test_initialize_repository_commits_readme_and_example_title(self):
         target = self.base / "new-repo"
         result = _initialize_repository(str(target))
         self.assertTrue(result.ok)
         self.assertTrue((target / "README.md").exists())
-        self.assertFalse((target / "title.yaml").exists())
-        self.assertIn("README.md", _git(target, "show", "--name-only", "--pretty=format:", "HEAD").stdout)
+        title_path = target / "title.yaml"
+        self.assertTrue(title_path.exists())
+        title = yaml.safe_load(title_path.read_text(encoding="utf-8"))
+        self.assertEqual(title["title"], DEFAULT_TITLE_METADATA["title"])
+        committed = _git(
+            target, "show", "--name-only", "--pretty=format:", "HEAD"
+        ).stdout
+        self.assertIn("README.md", committed)
+        self.assertIn("title.yaml", committed)
+        self.assertEqual(_git(target, "status", "--porcelain").stdout.strip(), "")
 
     def test_initialize_repository_can_commit_title_yaml(self):
         target = self.base / "demo-repo"

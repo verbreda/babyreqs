@@ -68,8 +68,10 @@ columns are stored as additional top-level keys.
 - **Edit Parents...** and **Edit Children...** manage the hierarchy. Cycles are
   prevented.
 - **Delete Selected** sets the status to `Deleted`; the YAML file is retained.
-- **View > Show Deleted Requirements** toggles visibility of deleted
-  requirements.
+- The toolbar provides filter, edit and view shortcuts. Its status toggle
+  buttons show or hide requirements by status; Deferred and Deleted start
+  hidden. Use the toolbar's **Deleted** toggle to show deleted requirements.
+  The same filters apply to the grid and hierarchy tree.
 - The hierarchy tree on the left stays in sync with grid selection.
 
 ## Saving and history
@@ -111,7 +113,7 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 
 ## Keyboard shortcuts
 - `Ctrl+O` - Open repository
-- `Ctrl+N` - New empty repository
+- `Ctrl+N` - New repository
 - `Ctrl+I` - Import CSV
 - `Ctrl+Shift+E` - Export CSV
 - `Ctrl+S` - Save and commit
@@ -123,7 +125,6 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 - `Ctrl+Shift+P` - Edit children
 - `Ctrl+R` - Discard / reload
 - `Ctrl+T` - Show/hide tree
-- `Ctrl+F` - Focus filter
 - `F5` - Discard / reload
 - `Esc` - Cancel cell edit or clear filter
 - `F1` - Show this documentation
