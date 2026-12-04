@@ -141,6 +141,75 @@ class RepositoryTests(unittest.TestCase):
         committed = _git(self.repo, "show", "--name-only", "--pretty=format:", "HEAD").stdout
         self.assertNotIn("notes.txt", committed)
 
+    def test_children_metadata_is_not_treated_as_a_custom_column(self):
+        _write_yaml(
+            self.repo / "REQ_001.yaml",
+            {
+                "id": "REQ-001",
+                "title": "One",
+                "status": "Active",
+                "children": ["REQ-002"],
+            },
+        )
+        _write_yaml(
+            self.repo / "REQ_002.yaml",
+            {
+                "id": "REQ-002",
+                "title": "Two",
+                "status": "Active",
+                "parents": ["REQ-001"],
+            },
+        )
+
+        loaded = _load_requirement_rows(str(self.repo))
+        self.assertNotIn("children", loaded.custom_columns)
+        self.assertNotIn("parents", loaded.custom_columns)
+        self.assertEqual(len(loaded.rows), 2)
+
+        plan = _build_write_plan(
+            str(self.repo), loaded.rows, loaded.parent_links, loaded.protected_files
+        )
+        for content in plan.writes.values():
+            self.assertNotIn("children:", content)
+
+    def test_custom_columns_are_loaded_and_written(self):
+        _write_yaml(
+            self.repo / "REQ_001.yaml",
+            {
+                "id": "REQ-001",
+                "title": "One",
+                "status": "Active",
+                "owner": "Systems",
+            },
+        )
+
+        loaded = _load_requirement_rows(str(self.repo))
+        self.assertIn("owner", loaded.custom_columns)
+        plan = _build_write_plan(
+            str(self.repo), loaded.rows, loaded.parent_links, loaded.protected_files
+        )
+        self.assertIn("owner: Systems", plan.writes["REQ_001.yaml"])
+
+    def test_malformed_parents_does_not_duplicate_the_file_on_save(self):
+        _write_yaml(
+            self.repo / "REQ_bad.yaml",
+            {
+                "id": "REQ-001",
+                "title": "Bad parents",
+                "parents": {"not": "a list"},
+            },
+        )
+
+        loaded = _load_requirement_rows(str(self.repo))
+        self.assertEqual(loaded.rows, [])
+        self.assertIn("REQ_bad.yaml", loaded.protected_files)
+
+        plan = _build_write_plan(
+            str(self.repo), loaded.rows, loaded.parent_links, loaded.protected_files
+        )
+        self.assertEqual(plan.writes, {})
+        self.assertNotIn("REQ_bad.yaml", plan.deletes)
+
     def test_validation_reports_errors_and_warnings(self):
         rows = [
             {

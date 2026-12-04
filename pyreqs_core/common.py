@@ -15,7 +15,10 @@ STATUSES = STATUS_CHOICES
 
 BASE_COLUMNS = ["id", "title", "reference", "status", "rationale", "notes"]
 VIRTUAL_COLUMNS = ["parents", "children"]
-KNOWN_META_KEYS = {"id", "title", "reference", "status", "rationale", "parents", "notes"}
+# Base columns plus derived relationship keys. ``children`` is never stored as a
+# top-level field, but it can appear in hand-written/legacy YAML; treating it as
+# a custom column would create a duplicate "children" column in the GUI.
+KNOWN_META_KEYS = set(BASE_COLUMNS) | set(VIRTUAL_COLUMNS)
 
 REQUIREMENT_FILE_PREFIX = "REQ_"
 REQUIREMENT_FILE_SUFFIX = ".yaml"

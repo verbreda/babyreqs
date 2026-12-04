@@ -193,6 +193,18 @@ def load_requirement_rows(repo_path: str) -> RequirementLoadResult:
             continue
         try:
             meta = read_requirement_yaml(path)
+            req_id = stringify(meta.get("id")).strip()
+            if not req_id:
+                raise ValueError("missing id; file left untouched")
+            parents_meta = meta.get("parents") or []
+            if isinstance(parents_meta, str):
+                parents_meta = [part.strip() for part in parents_meta.split(",")]
+            if not isinstance(parents_meta, (list, tuple, set)):
+                raise ValueError(
+                    "'parents' must be a list or comma-separated string; file left untouched"
+                )
+            # Only contribute custom columns after the whole file validates, so
+            # a malformed file cannot add spurious empty columns.
             for key in meta.keys():
                 key_name = str(key).strip()
                 if not key_name or key_name in KNOWN_META_KEYS or key_name in seen_custom:
@@ -202,17 +214,7 @@ def load_requirement_rows(repo_path: str) -> RequirementLoadResult:
             values = {key: stringify(meta.get(key)) for key in BASE_COLUMNS}
             for column in custom_columns:
                 values.setdefault(column, stringify(meta.get(column)))
-            req_id = values.get("id", "").strip()
-            if not req_id:
-                raise ValueError("missing id; file left untouched")
             rows.append({"rowid": None, "filename": filename, "values": values})
-            parents_meta = meta.get("parents") or []
-            if isinstance(parents_meta, str):
-                parents_meta = [part.strip() for part in parents_meta.split(",")]
-            if not isinstance(parents_meta, (list, tuple, set)):
-                raise ValueError(
-                    "'parents' must be a list or comma-separated string; file left untouched"
-                )
             for parent in parents_meta:
                 parent_code = stringify(parent).strip()
                 if parent_code and parent_code != req_id:
