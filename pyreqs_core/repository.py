@@ -25,7 +25,6 @@ from .common import (
     STATUS_CHOICES,
     TITLE_FILE_NAMES,
     CommitResult,
-    LegacyChange,
     RequirementLoadResult,
     ValidationIssue,
     WritePlan,
@@ -119,30 +118,6 @@ def is_requirement_file(path: str) -> bool:
 
 
 _is_requirement_file = is_requirement_file
-
-
-def split_front_matter_compat(text: str) -> tuple[dict, str]:
-    """Compatibility parser for legacy Markdown+YAML requirement files."""
-    text = text.lstrip("\ufeff")
-    if not text.startswith("---"):
-        raise ValueError("missing YAML front matter")
-    lines = text.splitlines()
-    if lines[0].strip() != "---":
-        raise ValueError("invalid YAML front matter opening delimiter")
-    for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
-            raw_meta = "\n".join(lines[1:index])
-            notes = "\n".join(lines[index + 1 :]).strip()
-            meta = yaml.safe_load(raw_meta) if raw_meta.strip() else {}
-            if meta is None:
-                meta = {}
-            if not isinstance(meta, dict):
-                raise ValueError("YAML front matter must be a mapping")
-            return meta, notes
-    raise ValueError("unterminated YAML front matter")
-
-
-_split_front_matter_compat = split_front_matter_compat
 
 
 def repository_fingerprint(repo_path: str) -> dict[str, tuple[int, int]]:
@@ -348,35 +323,44 @@ def build_write_plan(
     # Reserve protected names so a new row can never overwrite a malformed
     # file that the loader deliberately left untouched.
     used_lower: set[str] = set(protected)
-    desired_lower: set[str] = set()
+
+    existing_ids: dict[str, str] = {}
+    if os.path.isdir(repo_path):
+        for filename in os.listdir(repo_path):
+            if filename.lower() in protected or not is_requirement_filename(filename):
+                continue
+            try:
+                meta = read_requirement_yaml(os.path.join(repo_path, filename))
+            except (OSError, ValueError, yaml.YAMLError):
+                continue
+            existing_id = stringify(meta.get("id")).strip()
+            if existing_id:
+                existing_ids[filename.lower()] = existing_id
 
     for row in rows:
         req_id, content = _meta_from_row(row, clean_links)
         proposed = stringify(row.get("filename")).strip() or requirement_filename(req_id)
         if not is_requirement_filename(proposed):
             proposed = requirement_filename(req_id)
+        existing_id = existing_ids.get(proposed.lower())
+        if existing_id and existing_id != req_id:
+            raise ValueError(
+                f"requirement id in {proposed} cannot be changed from "
+                f"'{existing_id}' to '{req_id}'"
+            )
         base, ext = os.path.splitext(proposed)
         index = 1
         while proposed.lower() in used_lower:
             proposed = f"{base}_{index}{ext}"
             index += 1
         used_lower.add(proposed.lower())
-        desired_lower.add(proposed.lower())
         writes[proposed] = content
 
-    deletes: set[str] = set()
-    if os.path.isdir(repo_path):
-        for filename in os.listdir(repo_path):
-            name_lower = filename.lower()
-            if not is_requirement_filename(filename):
-                continue
-            if name_lower in desired_lower or name_lower in protected:
-                continue
-            path = os.path.join(repo_path, filename)
-            if os.path.isfile(path):
-                deletes.add(filename)
-
-    return WritePlan(writes=writes, deletes=deletes, protected_files=set(protected_files or set()))
+    # Requirement IDs (and therefore files) are immutable: saving only writes
+    # files, it never removes requirement YAML. Orphan files that are no longer
+    # represented in memory are left in place so a data-loading problem can
+    # never silently delete a requirement.
+    return WritePlan(writes=writes, protected_files=set(protected_files or set()))
 
 
 _build_requirement_rows = build_write_plan
@@ -384,7 +368,12 @@ _build_write_plan = build_write_plan
 
 
 def stageable_paths(repo_path: str, paths: list[str]) -> list[str]:
-    """Drop deleted paths git has never tracked; keep tracked deletions."""
+    """Keep paths that exist, are tracked now, or were tracked at HEAD.
+
+    The HEAD check matters for staged deletions: once ``git add -u`` removes a
+    path from the index, ``git ls-files --error-unmatch`` no longer finds it,
+    but the deletion still has to be included in the commit.
+    """
 
     result: list[str] = []
     for path in sorted({name for name in paths if name}):
@@ -393,6 +382,10 @@ def stageable_paths(repo_path: str, paths: list[str]) -> list[str]:
             continue
         tracked = run_git(repo_path, "ls-files", "--error-unmatch", "--", path)
         if tracked.returncode == 0:
+            result.append(path)
+            continue
+        in_head = run_git(repo_path, "cat-file", "-e", f"HEAD:{path}")
+        if in_head.returncode == 0:
             result.append(path)
     return result
 
@@ -466,27 +459,32 @@ def save_title_metadata(
     if not metadata:
         if not existing:
             return CommitResult(True, "Nothing to commit", False)
-        for name in existing:
-            os.remove(os.path.join(repo_path, name))
-        return commit_paths(repo_path, existing, "Remove title page metadata")
+        plan = WritePlan(deletes=set(existing))
+        commit_message = "Remove title page metadata"
+    else:
+        target_name = existing[0] if existing else "title.yaml"
+        content = yaml.safe_dump(
+            metadata,
+            sort_keys=False,
+            allow_unicode=True,
+            default_flow_style=False,
+        )
+        plan = WritePlan(writes={target_name: content})
+        commit_message = message
 
-    target_name = existing[0] if existing else "title.yaml"
-    content = yaml.safe_dump(
-        metadata,
-        sort_keys=False,
-        allow_unicode=True,
-        default_flow_style=False,
-    )
-    target = os.path.join(repo_path, target_name)
-    previous = None
-    if os.path.isfile(target):
-        with open(target, encoding="utf-8") as handle:
-            previous = handle.read()
-    if previous != content:
-        with open(target, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-
-    return commit_paths(repo_path, [target_name], message)
+    # Reuse the transactional write path so a failed commit restores the
+    # previous title file instead of leaving the working tree modified.
+    transaction = RequirementWriteTransaction(repo_path, plan)
+    try:
+        result = transaction.commit(commit_message)
+        if not result.ok:
+            transaction.rollback()
+        return result
+    except Exception:
+        transaction.rollback()
+        raise
+    finally:
+        transaction.close()
 
 
 _save_title_metadata = save_title_metadata
@@ -625,117 +623,6 @@ def commit_paths_from_staged(repo_path: str, paths: list[str], message: str) -> 
     return CommitResult(True, "", True, head.stdout.strip() if head.returncode == 0 else "")
 
 
-def is_legacy_requirement_filename(filename: str) -> bool:
-    upper = filename.upper()
-    if not (upper.startswith("REQ-") or upper.startswith("REQ_")):
-        return False
-    return upper.endswith((".MD", ".YML")) or upper.endswith(".YAML") and upper.startswith("REQ-")
-
-
-def _read_legacy_file(path: str) -> dict:
-    if path.lower().endswith(".md"):
-        with open(path, "r", encoding="utf-8") as handle:
-            meta, notes = split_front_matter_compat(handle.read())
-        data = dict(meta)
-        if notes and not str(data.get("notes", "")).strip():
-            data["notes"] = notes
-        return data
-    return read_requirement_yaml(path)
-
-
-def plan_legacy_migrations(repo_path: str) -> list[LegacyChange]:
-    """List legacy files and their proposed REQ_*.yaml names, without changes."""
-
-    if not os.path.isdir(repo_path):
-        return []
-    existing = {name.lower() for name in os.listdir(repo_path)}
-    used = set(existing)
-    changes: list[LegacyChange] = []
-
-    for filename in sorted(os.listdir(repo_path)):
-        if not is_legacy_requirement_filename(filename):
-            continue
-        source = os.path.join(repo_path, filename)
-        if not os.path.isfile(source):
-            continue
-        try:
-            data = _read_legacy_file(source)
-        except (OSError, UnicodeError, yaml.YAMLError, ValueError):
-            continue
-        req_id = stringify(data.get("id")).strip()
-        if not req_id:
-            continue
-        target_name = requirement_filename(req_id)
-        base, ext = os.path.splitext(target_name)
-        index = 1
-        while target_name.lower() in used and os.path.abspath(
-            os.path.join(repo_path, target_name)
-        ) != os.path.abspath(source):
-            target_name = f"{base}_{index}{ext}"
-            index += 1
-        used.add(target_name.lower())
-        changes.append(LegacyChange(source=filename, target=target_name))
-
-    return changes
-
-
-detect_legacy_requirement_files = plan_legacy_migrations
-_detect_legacy_requirement_files = plan_legacy_migrations
-_plan_legacy_migrations = plan_legacy_migrations
-
-
-def migrate_legacy_requirement_filenames(repo_path: str) -> list[LegacyChange]:
-    """Apply planned legacy migrations, restoring originals on failure."""
-
-    changes = plan_legacy_migrations(repo_path)
-    if not changes:
-        return []
-
-    backups: dict[str, tuple[str, str]] = {}
-    created_targets: set[str] = set()
-    backup_dir = tempfile.mkdtemp(prefix=".pyreqs-migrate-", dir=repo_path)
-    applied: list[LegacyChange] = []
-    try:
-        for index, change in enumerate(changes):
-            source = os.path.join(repo_path, change.source)
-            target = os.path.join(repo_path, change.target)
-            data = _read_legacy_file(source)
-            content = yaml.safe_dump(
-                data,
-                sort_keys=False,
-                allow_unicode=True,
-                default_flow_style=False,
-            )
-            for label, path in (("source", source), ("target", target)):
-                key = f"{label}{index}"
-                if os.path.isfile(path) and key not in backups:
-                    backup_path = os.path.join(backup_dir, key)
-                    shutil.copy2(path, backup_path)
-                    backups[key] = (path, backup_path)
-            if not os.path.isfile(target):
-                created_targets.add(target)
-            with open(target, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(content)
-            if os.path.abspath(source) != os.path.abspath(target):
-                os.remove(source)
-            applied.append(change)
-    except Exception:
-        for original, backup in backups.values():
-            if os.path.isfile(backup):
-                os.replace(backup, original)
-        for target in created_targets:
-            if os.path.isfile(target):
-                os.remove(target)
-        raise
-    finally:
-        shutil.rmtree(backup_dir, ignore_errors=True)
-
-    return applied
-
-
-_migrate_legacy_requirement_filenames = migrate_legacy_requirement_filenames
-
-
 def initialize_repository(
     path: str, title_metadata: dict | None = None
 ) -> CommitResult:
@@ -747,35 +634,47 @@ def initialize_repository(
     """
 
     os.makedirs(path, exist_ok=False)
-    readme = os.path.join(path, "README.md")
-    with open(readme, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(
-            "# Requirements\n\n"
-            "Each requirement is stored as a `REQ_*.yaml` file in this repository.\n"
-        )
+    try:
+        readme = os.path.join(path, "README.md")
+        with open(readme, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(
+                "# Requirements\n\n"
+                "Each requirement is stored as a `REQ_*.yaml` file in this repository.\n"
+            )
 
-    initial_paths = ["README.md"]
-    title_path = os.path.join(path, "title.yaml")
-    with open(title_path, "w", encoding="utf-8", newline="\n") as handle:
-        yaml.safe_dump(
-            title_metadata or DEFAULT_TITLE_METADATA,
-            handle,
-            sort_keys=False,
-            allow_unicode=True,
-            default_flow_style=False,
-        )
-    initial_paths.append("title.yaml")
+        initial_paths = ["README.md"]
+        title_path = os.path.join(path, "title.yaml")
+        with open(title_path, "w", encoding="utf-8", newline="\n") as handle:
+            yaml.safe_dump(
+                title_metadata or DEFAULT_TITLE_METADATA,
+                handle,
+                sort_keys=False,
+                allow_unicode=True,
+                default_flow_style=False,
+            )
+        initial_paths.append("title.yaml")
 
-    initialized = run_git(path, "init", "-q", "-b", "main")
-    if initialized.returncode != 0:
-        initialized = run_git(path, "init", "-q")
+        initialized = run_git(path, "init", "-q", "-b", "main")
         if initialized.returncode != 0:
-            return CommitResult(False, git_error(initialized))
-        symbolic = run_git(path, "symbolic-ref", "HEAD", "refs/heads/main")
-        if symbolic.returncode != 0:
-            return CommitResult(False, git_error(symbolic))
+            initialized = run_git(path, "init", "-q")
+            if initialized.returncode != 0:
+                error = git_error(initialized)
+                shutil.rmtree(path, ignore_errors=True)
+                return CommitResult(False, error)
+            symbolic = run_git(path, "symbolic-ref", "HEAD", "refs/heads/main")
+            if symbolic.returncode != 0:
+                error = git_error(symbolic)
+                shutil.rmtree(path, ignore_errors=True)
+                return CommitResult(False, error)
 
-    return commit_paths(path, initial_paths, "Initialize requirements repository")
+        result = commit_paths(path, initial_paths, "Initialize requirements repository")
+        if not result.ok:
+            # Do not leave a half-initialized directory behind on failure.
+            shutil.rmtree(path, ignore_errors=True)
+        return result
+    except Exception:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
 
 
 _initialize_repository = initialize_repository

@@ -17,12 +17,9 @@ from pyreqs_core import (
     BASE_COLUMNS,
     VIRTUAL_COLUMNS,
     _build_requirements_pdf,
-    _commit_requirement_changes,
     _initialize_repository,
     _load_requirement_rows,
-    _migrate_legacy_requirement_filenames,
     _PdfDocument,
-    _plan_legacy_migrations,
     _validate_rows,
     is_git_repository,
     plantuml_available,
@@ -74,6 +71,9 @@ def _all_rows(result):
 
 def cmd_list(args: argparse.Namespace) -> int:
     repo = _repo_path(args.repository)
+    if not is_git_repository(repo):
+        print(f"error: not a git repository: {repo}", file=sys.stderr)
+        return 2
     result = _load_requirement_rows(repo)
     rows = _all_rows(result)
     if args.status:
@@ -134,38 +134,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_migrate(args: argparse.Namespace) -> int:
-    repo = _repo_path(args.repository)
-    if not is_git_repository(repo):
-        print(f"error: not a git repository: {repo}", file=sys.stderr)
-        return 2
-    changes = _plan_legacy_migrations(repo)
-    if not changes:
-        print("No legacy requirement files found.")
-        return 0
-    if not args.yes:
-        for change in changes:
-            print(change.describe())
-        answer = input("Apply these changes? [y/N] ").strip().lower()
-        if answer not in ("y", "yes"):
-            return 1
-
-    applied = _migrate_legacy_requirement_filenames(repo)
-    paths = []
-    for change in applied:
-        paths.extend((change.source, change.target))
-    result = _commit_requirement_changes(
-        repo, paths, "Migrate legacy requirement files to REQ_*.yaml"
-    )
-    for change in applied:
-        print(change.describe())
-    if not result.ok:
-        print(f"warning: commit failed: {result.message}", file=sys.stderr)
-        return 1
-    print(f"Migrated {len(applied)} file(s).")
-    return 0
-
-
 def cmd_plantuml_status(args: argparse.Namespace) -> int:
     print(plantuml_status())
     return 0 if plantuml_available() else 1
@@ -196,11 +164,6 @@ def build_parser() -> argparse.ArgumentParser:
     init = subparsers.add_parser("init", help="Create a new requirements repository")
     init.add_argument("path")
     init.set_defaults(func=cmd_init)
-
-    migrate = subparsers.add_parser("migrate", help="Convert legacy requirement files")
-    migrate.add_argument("repository")
-    migrate.add_argument("--yes", action="store_true", help="do not prompt")
-    migrate.set_defaults(func=cmd_migrate)
 
     status = subparsers.add_parser("plantuml-status", help="Show the local PlantUML renderer")
     status.set_defaults(func=cmd_plantuml_status)

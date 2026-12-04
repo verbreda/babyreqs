@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import struct
 import subprocess
@@ -15,20 +17,19 @@ import yaml
 from pyreqs_core import (
     DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
+    CommitResult,
     RequirementWriteTransaction,
     _build_requirements_pdf,
     _build_write_plan,
-    _commit_requirement_changes,
     _initialize_repository,
     _load_requirement_rows,
-    _migrate_legacy_requirement_filenames,
-    _plan_legacy_migrations,
     _validate_rows,
     _PdfDocument,
     load_png,
     load_title_metadata,
     markdown,
     markdown_to_plain,
+    merge_title_metadata,
     parse_markdown,
     render_markdown_html,
     render_plantuml_image,
@@ -210,6 +211,100 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(plan.writes, {})
         self.assertNotIn("REQ_bad.yaml", plan.deletes)
 
+    def test_saving_never_deletes_requirement_files(self):
+        _write_yaml(
+            self.repo / "REQ_001.yaml",
+            {"id": "REQ-001", "title": "One", "status": "Active"},
+        )
+        _write_yaml(
+            self.repo / "REQ_002.yaml",
+            {"id": "REQ-002", "title": "Two", "status": "Active"},
+        )
+        loaded = _load_requirement_rows(str(self.repo))
+        self.assertEqual(len(loaded.rows), 2)
+
+        # Remove a row from the in-memory model; the file on disk must survive.
+        kept = [row for row in loaded.rows if row["values"]["id"] == "REQ-001"]
+        plan = _build_write_plan(str(self.repo), kept, set(), loaded.protected_files)
+        self.assertEqual(plan.deletes, set())
+        self.assertTrue((self.repo / "REQ_002.yaml").exists())
+
+    def test_build_write_plan_rejects_requirement_id_changes(self):
+        _write_yaml(
+            self.repo / "REQ_001.yaml",
+            {"id": "REQ-001", "title": "One", "status": "Active"},
+        )
+        loaded = _load_requirement_rows(str(self.repo))
+        loaded.rows[0]["values"]["id"] = "REQ-999"
+        with self.assertRaises(ValueError):
+            _build_write_plan(
+                str(self.repo), loaded.rows, set(), loaded.protected_files
+            )
+
+    def test_merge_title_metadata_preserves_original_layout(self):
+        original = {
+            "Title": "Old document",
+            "Author": "Alice",
+            "version": "1.0",
+            "fields": {"Owner": "Systems", "Approval": "Pending"},
+        }
+        merged = merge_title_metadata(
+            original,
+            "New document",
+            "Operations",
+            [
+                ("Owner", "Telemetry"),
+                ("Reviewer", "Bob"),
+                ("Author", "Alice"),
+                ("version", "1.0"),
+            ],
+        )
+
+        self.assertEqual(merged["Title"], "New document")
+        self.assertEqual(merged["subtitle"], "Operations")
+        self.assertEqual(merged["Author"], "Alice")
+        self.assertEqual(merged["version"], "1.0")
+        self.assertEqual(merged["fields"]["Owner"], "Telemetry")
+        self.assertEqual(merged["fields"]["Reviewer"], "Bob")
+        self.assertNotIn("Approval", merged["fields"])
+        self.assertNotIn("fields Owner", merged)
+        # The input is not modified.
+        self.assertEqual(original["Title"], "Old document")
+
+    def test_save_title_metadata_rolls_back_when_commit_fails(self):
+        title_path = self.repo / "title.yaml"
+        title_path.write_text("title: Original\n", encoding="utf-8")
+
+        with patch(
+            "pyreqs_core.repository.commit_paths_from_staged",
+            return_value=CommitResult(False, "commit failed"),
+        ):
+            result = save_title_metadata(str(self.repo), {"title": "Changed"})
+
+        self.assertFalse(result.ok)
+        self.assertEqual(title_path.read_text(encoding="utf-8"), "title: Original\n")
+
+    def test_initialize_repository_removes_partial_directory_on_failure(self):
+        target = self.base / "broken-repo"
+        with patch(
+            "pyreqs_core.repository.commit_paths",
+            return_value=CommitResult(False, "commit failed"),
+        ):
+            result = _initialize_repository(str(target))
+
+        self.assertFalse(result.ok)
+        self.assertFalse(target.exists())
+
+    def test_cli_list_rejects_non_git_directory(self):
+        import pyreqs_cli
+
+        missing = self.base / "missing"
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code = pyreqs_cli.main(["list", str(missing)])
+        self.assertEqual(code, 2)
+        self.assertIn("not a git repository", stderr.getvalue())
+
     def test_validation_reports_errors_and_warnings(self):
         rows = [
             {
@@ -226,39 +321,6 @@ class RepositoryTests(unittest.TestCase):
         self.assertTrue(any("unknown status" in str(issue) for issue in issues))
         self.assertTrue(any("unknown parent" in str(issue) for issue in issues))
         self.assertTrue(any("REQ_BAD.yaml" in str(issue) for issue in issues))
-
-    def test_legacy_migration_is_explicit_and_committed(self):
-        (self.repo / "REQ-001.md").write_text(
-            "---\nid: REQ-001\ntitle: Legacy item\nstatus: Draft\n---\nSome notes\n",
-            encoding="utf-8",
-        )
-        _write_yaml(
-            self.repo / "REQ_002.yml",
-            {"id": "REQ-002", "title": "Yml item", "status": "Active"},
-        )
-
-        changes = _plan_legacy_migrations(str(self.repo))
-        self.assertEqual(
-            {(change.source, change.target) for change in changes},
-            {("REQ-001.md", "REQ_001.yaml"), ("REQ_002.yml", "REQ_002.yaml")},
-        )
-        # Detection must not change the repository.
-        self.assertTrue((self.repo / "REQ-001.md").exists())
-
-        applied = _migrate_legacy_requirement_filenames(str(self.repo))
-        self.assertEqual(len(applied), 2)
-        self.assertFalse((self.repo / "REQ-001.md").exists())
-        self.assertFalse((self.repo / "REQ_002.yml").exists())
-        self.assertTrue((self.repo / "REQ_001.yaml").exists())
-
-        paths = [name for change in applied for name in (change.source, change.target)]
-        result = _commit_requirement_changes(
-            str(self.repo), paths, "Migrate legacy requirement files to REQ_*.yaml"
-        )
-        self.assertTrue(result.ok)
-        self.assertIn("Migrate legacy", _git(self.repo, "log", "-1", "--pretty=%s").stdout)
-        status = _git(self.repo, "status", "--porcelain").stdout
-        self.assertEqual(status.strip(), "")
 
     def test_save_title_metadata_round_trips_and_commits(self):
         metadata = {

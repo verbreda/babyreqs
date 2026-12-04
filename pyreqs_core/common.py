@@ -113,21 +113,6 @@ class CommitResult:
 
 
 @dataclass
-class LegacyChange:
-    source: str
-    target: str
-
-    @property
-    def renamed(self) -> bool:
-        return self.source != self.target
-
-    def describe(self) -> str:
-        if self.renamed:
-            return f"{self.source} -> {self.target}"
-        return f"{self.source} (rewritten as YAML)"
-
-
-@dataclass
 class ValidationIssue:
     filename: str
     message: str

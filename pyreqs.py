@@ -70,18 +70,14 @@ from pyreqs_core import (
     RequirementWriteTransaction,
     _build_requirements_pdf,
     _build_write_plan,
-    _commit_requirement_changes,
-    _git_error,
     _initialize_repository,
     _is_git_repository,
     _load_requirement_rows,
     _load_title_metadata,
     _markdown_to_plain,
-    _migrate_legacy_requirement_filenames,
-    _plan_legacy_migrations,
     _render_markdown_html,
+    merge_title_metadata,
     _requirement_filename,
-    _run_git,
     _save_title_metadata,
     _status_colour_spec,
     _title_page_content,
@@ -89,6 +85,11 @@ from pyreqs_core import (
     _PdfDocument,
     plantuml_status,
 )
+
+
+FILTER_ROOTS = "No Parents (roots)"
+FILTER_LEAVES = "No Children (leaves)"
+FILTER_SPECIALS = (FILTER_ROOTS, FILTER_LEAVES)
 
 
 def _as_wx_colour(hex_value: str) -> wx.Colour:
@@ -300,41 +301,6 @@ class SaveChangesDialog(wx.Dialog):
 
     def get_message(self) -> str:
         return self.txt_message.GetValue().strip()
-
-
-class MigrationDialog(wx.Dialog):
-    """Show planned legacy file conversions before applying them."""
-
-    def __init__(self, parent, descriptions: list[str]):
-        super().__init__(
-            parent,
-            title="Migrate Legacy Requirement Files",
-            size=(620, 420),
-            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
-        )
-        panel = wx.Panel(self)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(
-            wx.StaticText(panel, label="The following files will be converted and committed:"),
-            0,
-            wx.ALL,
-            8,
-        )
-        self.txt_changes = wx.TextCtrl(
-            panel,
-            value="\n".join(descriptions),
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL,
-        )
-        sizer.Add(self.txt_changes, 1, wx.EXPAND | wx.ALL, 8)
-        panel.SetSizer(sizer)
-
-        outer = wx.BoxSizer(wx.VERTICAL)
-        outer.Add(panel, 1, wx.EXPAND)
-        buttons = self.CreateButtonSizer(wx.OK | wx.CANCEL)
-        if buttons:
-            outer.Add(buttons, 0, wx.EXPAND | wx.ALL, 10)
-        self.SetSizer(outer)
-        self.CentreOnParent()
 
 
 class TitlePageDialog(wx.Dialog):
@@ -757,7 +723,6 @@ class RequirementsEditor(wx.Frame):
         self.mi_open = file_menu.Append(wx.ID_ANY, "Open Repository...\tCtrl+O")
         self.mi_new_empty = file_menu.Append(wx.ID_ANY, "Create New Repository...\tCtrl+N")
         self.mi_create_sample = file_menu.Append(wx.ID_ANY, "Create Demo Requirements Repository...")
-        self.mi_migrate_legacy = file_menu.Append(wx.ID_ANY, "Migrate Legacy Requirement Files...")
         file_menu.AppendSeparator()
         self.mi_import_csv = file_menu.Append(wx.ID_ANY, "Import CSV...\tCtrl+I")
         self.mi_export_csv = file_menu.Append(wx.ID_ANY, "Export CSV...\tCtrl+Shift+E")
@@ -802,7 +767,6 @@ class RequirementsEditor(wx.Frame):
             (self.mi_open, self.on_open_repository),
             (self.mi_new_empty, self.on_create_empty_repository),
             (self.mi_create_sample, self.on_create_sample_repository),
-            (self.mi_migrate_legacy, self.on_migrate_legacy),
             (self.mi_import_csv, self.on_import_csv),
             (self.mi_export_csv, self.on_export_csv),
             (self.mi_generate_pdf, self.on_generate_pdf),
@@ -836,7 +800,6 @@ class RequirementsEditor(wx.Frame):
         self.Bind(wx.EVT_MENU, self._on_show_in_grid, id=self.id_show_in_grid.GetId())
 
         self.repo_action_menu_items = (
-            self.mi_migrate_legacy,
             self.mi_import_csv,
             self.mi_export_csv,
             self.mi_generate_pdf,
@@ -1285,6 +1248,7 @@ class RequirementsEditor(wx.Frame):
         self.sort_col_idx = None
         self.sort_ascending = True
         self._tree_has_been_populated = False
+        self._reset_filters()
         self._set_controls_enabled(True)
         self.load_requirements()
         return True
@@ -1306,7 +1270,7 @@ class RequirementsEditor(wx.Frame):
         self.display_columns = list(self.db_columns) + list(self.VIRTUAL_COLUMNS)
 
         prev_choice = self.choice_filter_col.GetStringSelection()
-        filter_items = ["All Columns"] + self.display_columns
+        filter_items = ["All Columns"] + self.display_columns + list(FILTER_SPECIALS)
         self.choice_filter_col.Clear()
         self.choice_filter_col.AppendItems(filter_items)
         if prev_choice in filter_items:
@@ -1318,71 +1282,10 @@ class RequirementsEditor(wx.Frame):
         self._refresh_grid_view()
 
         warnings = list(result.warnings)
-        legacy = _plan_legacy_migrations(self.repo_path)
-        if legacy:
-            warnings.append(
-                f"{len(legacy)} legacy requirement file(s) found; use "
-                "File > Migrate Legacy Requirement Files... to convert them."
-            )
         if warnings and show_warnings:
             wx.MessageBox(
                 "Notes while loading requirements:\n\n" + "\n".join(warnings),
                 "Load Warnings",
-                wx.OK | wx.ICON_WARNING,
-            )
-
-    def on_migrate_legacy(self, event):
-        if not self.repo_path:
-            return
-        if not self._confirm_discard_changes():
-            return
-
-        changes = _plan_legacy_migrations(self.repo_path)
-        if not changes:
-            wx.MessageBox(
-                "No legacy requirement files were found.",
-                "Migrate Legacy Requirement Files",
-                wx.OK | wx.ICON_INFORMATION,
-            )
-            return
-
-        dialog = MigrationDialog(self, [change.describe() for change in changes])
-        if dialog.ShowModal() != wx.ID_OK:
-            dialog.Destroy()
-            return
-        dialog.Destroy()
-
-        try:
-            applied = _migrate_legacy_requirement_filenames(self.repo_path)
-        except OSError as exc:
-            wx.MessageBox(f"Migration failed:\n{exc}", "Migration Error", wx.OK | wx.ICON_ERROR)
-            return
-        if not applied:
-            wx.MessageBox("Nothing was migrated.", "Migration", wx.OK | wx.ICON_INFORMATION)
-            return
-
-        paths = []
-        for change in applied:
-            paths.extend((change.source, change.target))
-        result = _commit_requirement_changes(
-            self.repo_path,
-            paths,
-            "Migrate legacy requirement files to REQ_*.yaml",
-        )
-        self.load_requirements(show_warnings=False)
-        if result.ok:
-            wx.MessageBox(
-                f"Migrated {len(applied)} file(s)"
-                + (f" in commit {result.commit_hash}." if result.commit_hash else "."),
-                "Migration Complete",
-                wx.OK | wx.ICON_INFORMATION,
-            )
-        else:
-            wx.MessageBox(
-                "Files were migrated but the commit failed:\n"
-                + result.message
-                + "\n\nReview the working tree and commit manually.",
-                "Migration Warning",
                 wx.OK | wx.ICON_WARNING,
             )
 
@@ -1452,6 +1355,40 @@ class RequirementsEditor(wx.Frame):
     def _on_status_toggle(self, status: str, visible: bool):
         self._set_status_visible(status, visible)
 
+    def _reset_filters(self):
+        """Restore the default filters, e.g. when another repository is opened."""
+        self._filter_timer.Stop()
+        self.txt_search.ChangeValue("")
+        self.choice_filter_col.SetSelection(0)
+        for status in STATUS_CHOICES:
+            visible = status not in ("Deleted", "Deferred")
+            self.status_visible[status] = visible
+            button = self.status_toggle_buttons.get(status)
+            if button is not None and bool(button.GetValue()) != visible:
+                button.SetValue(visible)
+
+    def _reveal_requirement(self, data_idx: int):
+        """Make a newly added row visible, clearing filters only if necessary."""
+        if data_idx not in self.filtered_indices:
+            if not self._is_row_status_visible(self.rows[data_idx]):
+                self._set_status_visible(self._status_key(self.rows[data_idx]), True)
+            if data_idx not in self.filtered_indices:
+                self._filter_timer.Stop()
+                self.txt_search.ChangeValue("")
+                self.choice_filter_col.SetSelection(0)
+                self._refresh_grid_view()
+
+        if data_idx not in self.filtered_indices:
+            return
+        grid_r = self.filtered_indices.index(data_idx)
+        title_col = (
+            self.display_columns.index("title")
+            if "title" in self.display_columns
+            else min(1, max(self.grid.GetNumberCols() - 1, 0))
+        )
+        self.grid.MakeCellVisible(grid_r, title_col)
+        self.grid.SetGridCursor(grid_r, title_col)
+
     def _sort_key(self, val: str):
         if val == "":
             return (2, 0, "")
@@ -1465,15 +1402,37 @@ class RequirementsEditor(wx.Frame):
             self.grid.SaveEditControlValue()
             self.grid.HideCellEditControl()
 
+        previous_idx = self._get_selected_data_index()
+        previous_col = self.grid.GetGridCursorCol() if self.grid.GetNumberRows() else -1
+        previous_selection = self.grid.GetSelectedRows()
+        previous_view = self.grid.GetViewStart()
+
         self._md_cell_cache.clear()
         search_term = self.txt_search.GetValue().strip().lower()
         filter_col = self.choice_filter_col.GetStringSelection()
+        special_filter = filter_col in FILTER_SPECIALS
 
         # Filter indices
         indices = []
         for idx in range(len(self.rows)):
             row_dict = self.rows[idx]
             if not self._is_row_status_visible(row_dict):
+                continue
+            if special_filter:
+                req_id = row_dict["values"].get("id", "").strip()
+                related = (
+                    self._get_parents_for(req_id)
+                    if filter_col == FILTER_ROOTS
+                    else self._get_children_for(req_id)
+                )
+                if related:
+                    continue
+                if search_term and not any(
+                    search_term in self._get_cell_display_value(row_dict, c).lower()
+                    for c in self.display_columns
+                ):
+                    continue
+                indices.append(idx)
                 continue
             if not search_term:
                 indices.append(idx)
@@ -1525,6 +1484,16 @@ class RequirementsEditor(wx.Frame):
                         self._style_cell(grid_r, c_idx, col_name, val, status)
 
             self._auto_stretch_columns()
+            if previous_idx is not None and previous_idx in self.filtered_indices:
+                grid_r = self.filtered_indices.index(previous_idx)
+                col = previous_col
+                if col < 0 or col >= len(self.display_columns):
+                    col = 0
+                self.grid.SetGridCursor(grid_r, col)
+                if previous_selection:
+                    self.grid.SelectRow(grid_r, True)
+                self.grid.MakeCellVisible(grid_r, col)
+            self.grid.Scroll(*previous_view)
         finally:
             self.grid.EndBatch()
             self._suppress_cell_event = False
@@ -1904,18 +1873,28 @@ class RequirementsEditor(wx.Frame):
         shown = len(self.filtered_indices)
         self.SetStatusText(f"Showing {shown} of {total}", 0)
 
-        s_counts = {s: 0 for s in STATUS_CHOICES}
-        for r in self.rows:
-            sv = r["values"].get("status", "").strip()
-            for s in STATUS_CHOICES:
-                if sv.lower() == s.lower():
-                    s_counts[s] += 1
+        visible_counts = {s: 0 for s in STATUS_CHOICES}
+        total_counts = {s: 0 for s in STATUS_CHOICES}
+        visible_indices = set(self.filtered_indices)
+        for idx, r in enumerate(self.rows):
+            key = self._status_key(r)
+            if key not in total_counts:
+                continue
+            total_counts[key] += 1
+            if idx in visible_indices:
+                visible_counts[key] += 1
 
-        s_parts = [f"{k}: {s_counts[k]}" for k in ("Draft", "Active")]
-        for extra in ("In Review", "Deferred", "Deleted"):
-            if s_counts[extra] > 0:
-                s_parts.append(f"{extra}: {s_counts[extra]}")
-        status_text = f"Status — {' | '.join(s_parts)}"
+        s_parts = []
+        for status in STATUS_CHOICES:
+            visible = visible_counts[status]
+            overall = total_counts[status]
+            if status not in ("Draft", "Active") and not overall and not visible:
+                continue
+            if visible != overall:
+                s_parts.append(f"{status}: {visible}/{overall}")
+            else:
+                s_parts.append(f"{status}: {overall}")
+        status_text = f"Status — {' | '.join(s_parts)}" if s_parts else "Status — none"
 
         selected_idx = self._get_selected_data_index()
         if selected_idx is not None:
@@ -2021,12 +2000,7 @@ class RequirementsEditor(wx.Frame):
         self._set_dirty(True)
         self._refresh_grid_view()
 
-        new_data_idx = len(self.rows) - 1
-        if new_data_idx in self.filtered_indices:
-            grid_r = self.filtered_indices.index(new_data_idx)
-            title_col = self.display_columns.index("title") if "title" in self.display_columns else 1
-            self.grid.MakeCellVisible(grid_r, title_col)
-            self.grid.SetGridCursor(grid_r, title_col)
+        self._reveal_requirement(len(self.rows) - 1)
 
     def on_duplicate_row(self, event):
         if not self.repo_path:
@@ -2051,12 +2025,7 @@ class RequirementsEditor(wx.Frame):
         self._set_dirty(True)
         self._refresh_grid_view()
 
-        new_data_idx = len(self.rows) - 1
-        if new_data_idx in self.filtered_indices:
-            grid_r = self.filtered_indices.index(new_data_idx)
-            title_col = self.display_columns.index("title") if "title" in self.display_columns else 1
-            self.grid.MakeCellVisible(grid_r, title_col)
-            self.grid.SetGridCursor(grid_r, title_col)
+        self._reveal_requirement(len(self.rows) - 1)
 
     def on_delete_row(self, event):
         if not self.repo_path:
@@ -2383,18 +2352,33 @@ class RequirementsEditor(wx.Frame):
             return
 
         try:
+            visible_rows = [self.rows[idx] for idx in self.filtered_indices]
+            visible_ids = {
+                row["values"].get("id", "").strip() for row in visible_rows
+            }
+            visible_links = {
+                (child, parent)
+                for child, parent in self.parent_links
+                if child in visible_ids and parent in visible_ids
+            }
             document = _PdfDocument()
-            _build_requirements_pdf(document, self.rows, self.parent_links, self.repo_path)
+            _build_requirements_pdf(
+                document, visible_rows, visible_links, self.repo_path
+            )
             document.save(path)
         except (OSError, UnicodeError, ValueError, zlib.error) as exc:
             wx.MessageBox(f"Failed to generate PDF:\n{exc}", "PDF Error", wx.OK | wx.ICON_ERROR)
             return
 
         note = ""
-        if any("```plantuml" in str(row.get("values", {})).lower() for row in self.rows):
+        if any("```plantuml" in str(row.get("values", {})).lower() for row in visible_rows):
             note = "\n\nNote: " + plantuml_status()
+        hidden = len(self.rows) - len(visible_rows)
+        scope = f"{len(visible_rows)} visible requirement(s)"
+        if hidden:
+            scope += f" ({hidden} hidden by filters)"
         wx.MessageBox(
-            f"Generated PDF document with {len(self.rows)} requirement(s):\n{path}{note}",
+            f"Generated PDF document with {scope}:\n{path}{note}",
             "PDF Generated",
             wx.OK | wx.ICON_INFORMATION,
         )
@@ -2403,15 +2387,21 @@ class RequirementsEditor(wx.Frame):
         if not self.repo_path:
             return
 
-        title, subtitle, fields = _title_page_content(
-            _load_title_metadata(self.repo_path)
-        )
+        raw_metadata = _load_title_metadata(self.repo_path)
+        title, subtitle, fields = _title_page_content(raw_metadata)
         dialog = TitlePageDialog(self, title, subtitle, fields)
         if dialog.ShowModal() != wx.ID_OK:
             dialog.Destroy()
             return
-        metadata = dialog.get_metadata()
+        edited = dialog.get_metadata()
         dialog.Destroy()
+
+        metadata = merge_title_metadata(
+            raw_metadata,
+            edited.get("title", ""),
+            edited.get("subtitle", ""),
+            list(edited.get("fields", {}).items()),
+        )
 
         try:
             result = _save_title_metadata(self.repo_path, metadata)
@@ -2587,7 +2577,7 @@ class RequirementsEditor(wx.Frame):
     def _on_escape(self, event):
         if self.grid.IsCellEditControlShown():
             self.grid.HideCellEditControl()
-        elif self.txt_search.GetValue():
+        elif self.txt_search.GetValue() or self.choice_filter_col.GetSelection() > 0:
             self._on_clear_filter(None)
 
     def on_close(self, event):

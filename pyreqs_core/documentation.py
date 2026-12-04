@@ -37,9 +37,6 @@ columns are stored as additional top-level keys.
 - **Create Demo Requirements Repository...** generates a sample repo that
   demonstrates hierarchy, statuses, Markdown, math, PlantUML, custom columns
   and a PDF title page from `title.yaml`.
-- A repository opened with legacy `REQ-*.md`, `REQ-*.yml` or `REQ-*.yaml`
-  files is reported but not modified. Use **File > Migrate Legacy Requirement
-  Files...** to convert them to `REQ_*.yaml` in a separate commit.
 
 ## Editing requirements
 - The grid edits `reference`, `status`, and custom columns directly.
@@ -62,16 +59,20 @@ columns are stored as additional top-level keys.
   is configured, the source is displayed with an explanation.
 - `id`, `parents`, `children`, `title`, `rationale`, and `notes` are read-only in
   the grid; use **Edit Text...** (or double-click `title`/`rationale`/`notes`)
-  for multi-line editing.
+  for multi-line editing. Requirement IDs are immutable: they are never renamed
+  or removed, and **Delete Selected** only marks a requirement as `Deleted`.
 - Use **Edit > Add Custom Column... / Remove Custom Column...** to manage
   user-defined columns.
 - **Edit Parents...** and **Edit Children...** manage the hierarchy. Cycles are
   prevented.
-- **Delete Selected** sets the status to `Deleted`; the YAML file is retained.
 - The toolbar provides filter, edit and view shortcuts. Its status toggle
   buttons show or hide requirements by status; Deferred and Deleted start
   hidden. Use the toolbar's **Deleted** toggle to show deleted requirements.
   The same filters apply to the grid and hierarchy tree.
+- The text filter matches every displayed column. Use the filter column list
+  to restrict it to one column, or choose **No Parents (roots)** or
+  **No Children (leaves)** to find top-level or childless requirements.
+  Text typed alongside one of those choices further narrows the result.
 - The hierarchy tree on the left stays in sync with grid selection.
 
 ## Saving and history
@@ -102,8 +103,9 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 - **Export CSV...** writes the currently visible rows and columns.
 - **Generate PDF Document...** creates a PDF with a title page, a contents page,
   clickable entries, a PDF outline, a status summary and one section per
-  requirement. Markdown formatting, math images and locally rendered PlantUML
-  diagrams are included in the PDF.
+  currently visible requirement (the same filter as CSV export). Markdown
+  formatting, math images and locally rendered PlantUML diagrams are included
+  in the PDF.
 - If the repository contains `title.yaml` (or `title.yml`), its `title`,
   `subtitle` and remaining fields are printed on the title page before the
   contents. Nested `fields`/`details` mappings are supported.

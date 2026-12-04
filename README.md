@@ -7,13 +7,13 @@ and export.
 ## Features
 
 - Grid + hierarchy tree with status colours, toolbar status visibility toggles,
-  filtering and custom columns
+  filtering (including root/leaf requirements) and custom columns
 - Markdown editing with math (`$...$`, `$$...$$`) and locally rendered
   PlantUML diagrams
 - Atomic saves with a diff preview and custom commit messages
 - Commits restricted to requirement files; unrelated work is left untouched
 - Unreadable requirement files are preserved, never silently deleted
-- Explicit migration of legacy `REQ-*.md` / `REQ-*.yml` / `REQ-*.yaml` files
+- Requirement IDs are immutable: they are never renamed or removed
 - CSV import/export and a PDF export with a contents page, links and outline
 
 ## Installation
@@ -65,7 +65,6 @@ pyreqs-cli validate path/to/repository [--strict]
 pyreqs-cli list path/to/repository [--status Active] [--json]
 pyreqs-cli export path/to/repository --csv out.csv --pdf out.pdf --json out.json
 pyreqs-cli init path/to/new-repository
-pyreqs-cli migrate path/to/repository --yes
 pyreqs-cli plantuml-status
 ```
 
