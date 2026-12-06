@@ -1,0 +1,11 @@
+id: REQ-0030
+title: BPDU Guard & Root Guard
+reference: IEEE 802.1Q-2022, Clause 13.25
+status: Active
+rationale: Protects the topology from rogue or misconfigured edge devices injecting
+  BPDUs.
+parents:
+- REQ-0008
+notes: BPDU Guard err-disables edge ports on receipt of a BPDU; Root Guard prevents
+  superior root claims.
+owner: Layer 2 Firmware

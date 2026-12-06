@@ -1,0 +1,11 @@
+id: REQ-0011
+title: IPv4 Forwarding & Routing Information Base
+reference: RFC 1812, Section 4
+status: Active
+rationale: Forwards IPv4 datagrams between interfaces using longest-prefix match against
+  the routing table.
+parents:
+- REQ-0003
+notes: Builds a hardware FIB from the control-plane RIB and supports static and dynamic
+  routing protocols.
+owner: Layer 3 Firmware

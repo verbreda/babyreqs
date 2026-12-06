@@ -1,0 +1,10 @@
+id: REQ-0043
+title: Path MTU Discovery
+reference: RFC 8201
+status: Active
+rationale: Avoids in-path fragmentation by learning the smallest MTU along a path.
+parents:
+- REQ-0014
+notes: Supports IPv4 PMTUD (RFC 1191) and emits ICMP Fragmentation Needed with the
+  correct next-hop MTU.
+owner: Layer 3 Firmware

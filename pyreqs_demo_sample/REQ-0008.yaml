@@ -1,0 +1,11 @@
+id: REQ-0008
+title: Spanning Tree Protocol (RSTP / MSTP)
+reference: IEEE 802.1Q-2022, Clause 13-14
+status: Active
+rationale: Prevents Layer 2 forwarding loops while providing fast reconvergence and
+  per-VLAN topology control.
+parents:
+- REQ-0002
+notes: Implements 802.1D RSTP and 802.1Q MSTP with multiple spanning tree instances
+  and interoperable BPDUs.
+owner: Layer 2 Firmware

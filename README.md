@@ -1,6 +1,6 @@
 # pyreqs
 
-A graphical editor for requirements stored as one `REQ_*.yaml` file per
+A graphical editor for requirements stored as one `REQ-*.yaml` file per
 requirement in a git repository. It also ships a headless CLI for validation
 and export.
 
@@ -73,20 +73,21 @@ The CLI does not import wxPython and is suitable for CI.
 ## File format
 
 ```yaml
-id: REQ-001
+id: REQ-0001
 title: Bridge shall support VLAN-aware forwarding
 reference: IEEE 802.1Q-2022, Clause 6
 status: Active
 rationale: ''
 parents:
-  - REQ-002
+  - REQ-0002
 notes: |
   Notes may contain Markdown.
 owner: Systems
 ```
 
-Only files named `REQ_*.yaml` with an `id` are editable. Files that match the
-name but cannot be parsed are reported as warnings and preserved unchanged.
+Only files named `REQ-*.yaml` (legacy `REQ_*.yaml` is also accepted) with an
+`id` are editable. Files that match the name but cannot be parsed are reported as
+warnings and preserved unchanged.
 
 New repositories include an example `title.yaml` in the repository root. It
 supplies title-page fields for PDF exports. `title` and `subtitle` are used as
@@ -102,6 +103,8 @@ python -m unittest discover -s tests -v
 
 Code layout:
 
-- `pyreqs.py` — wxPython GUI
+- `pyreqs.py` — entry point, dependency check and GUI/CLI dispatch
+- `pyreqs_gui/` — wxPython GUI split into dialogs, renderers and editor mixins
 - `pyreqs_cli.py` — headless command line interface
 - `pyreqs_core/` — repository/YAML, Markdown, PDF and shared data structures
+  - `pdf.py` / `pdf_document.py` / `pdf_image.py` / `pdf_text.py` / `pdf_title.py` — PDF writer split into focused modules

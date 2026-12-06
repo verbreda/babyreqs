@@ -16,11 +16,10 @@ import sys
 from pyreqs_core import (
     BASE_COLUMNS,
     VIRTUAL_COLUMNS,
-    _build_requirements_pdf,
-    _initialize_repository,
-    _load_requirement_rows,
+    RequirementSet,
+    RequirementsRepository,
     _PdfDocument,
-    _validate_rows,
+    build_requirements_pdf,
     is_git_repository,
     plantuml_available,
     plantuml_status,
@@ -31,20 +30,24 @@ def _repo_path(value: str) -> str:
     return os.path.abspath(os.path.expanduser(value))
 
 
+def _load(repo: str) -> RequirementSet:
+    return RequirementsRepository(repo).load()
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     repo = _repo_path(args.repository)
     if not is_git_repository(repo):
         print(f"error: not a git repository: {repo}", file=sys.stderr)
         return 2
 
-    result = _load_requirement_rows(repo)
-    issues = _validate_rows(result.rows, result.parent_links, result.protected_files)
+    document = _load(repo)
+    issues = document.validate()
     for issue in issues:
         print(f"{issue.level}: {issue}")
 
     print(
-        f"Validated {len(result.rows)} requirement(s), "
-        f"{len(result.parent_links)} parent link(s), "
+        f"Validated {len(document.requirements)} requirement(s), "
+        f"{len(document.parent_links)} parent link(s), "
         f"{len(issues)} issue(s)."
     )
     blocking = [issue for issue in issues if issue.level == "error"]
@@ -53,18 +56,13 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _all_rows(result):
-    parents = {}
-    children = {}
-    for child, parent in result.parent_links:
-        parents.setdefault(child, []).append(parent)
-        children.setdefault(parent, []).append(child)
+def _all_rows(document: RequirementSet):
     rows = []
-    for row in result.rows:
-        values = dict(row["values"])
-        req_id = values.get("id", "")
-        values["parents"] = ", ".join(sorted(parents.get(req_id, []), key=str.lower))
-        values["children"] = ", ".join(sorted(children.get(req_id, []), key=str.lower))
+    for requirement in document.requirements:
+        values = dict(requirement.values)
+        req_id = requirement.id
+        values["parents"] = ", ".join(document.parents_of(req_id))
+        values["children"] = ", ".join(document.children_of(req_id))
         rows.append(values)
     return rows
 
@@ -74,8 +72,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     if not is_git_repository(repo):
         print(f"error: not a git repository: {repo}", file=sys.stderr)
         return 2
-    result = _load_requirement_rows(repo)
-    rows = _all_rows(result)
+    document = _load(repo)
+    rows = _all_rows(document)
     if args.status:
         wanted = args.status.lower()
         rows = [row for row in rows if row.get("status", "").lower() == wanted]
@@ -97,11 +95,11 @@ def cmd_export(args: argparse.Namespace) -> int:
         print(f"error: not a git repository: {repo}", file=sys.stderr)
         return 2
 
-    result = _load_requirement_rows(repo)
-    rows = _all_rows(result)
+    document = _load(repo)
+    rows = _all_rows(document)
 
     if args.csv:
-        columns = BASE_COLUMNS + [col for col in result.custom_columns if col not in BASE_COLUMNS] + VIRTUAL_COLUMNS
+        columns = BASE_COLUMNS + [col for col in document.custom_columns if col not in BASE_COLUMNS] + VIRTUAL_COLUMNS
         with open(os.path.abspath(args.csv), "w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
@@ -113,9 +111,11 @@ def cmd_export(args: argparse.Namespace) -> int:
             handle.write("\n")
         print(f"Wrote {len(rows)} row(s) to {args.json}")
     if args.pdf:
-        document = _PdfDocument()
-        _build_requirements_pdf(document, result.rows, result.parent_links, repo)
-        document.save(os.path.abspath(args.pdf))
+        document_pdf = _PdfDocument()
+        build_requirements_pdf(
+            document_pdf, document.requirements, document.parent_links, repo
+        )
+        document_pdf.save(os.path.abspath(args.pdf))
         print(f"Wrote PDF to {args.pdf}")
     return 0
 
@@ -123,7 +123,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 def cmd_init(args: argparse.Namespace) -> int:
     path = _repo_path(args.path)
     try:
-        result = _initialize_repository(path)
+        result = RequirementsRepository(path).initialize()
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

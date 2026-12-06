@@ -1,0 +1,11 @@
+id: REQ-0002
+title: '**IEEE 802.1Q-2022 Bridging Subsystem**'
+reference: IEEE 802.1Q-2022, Clause 5-8
+status: Active
+rationale: Implements standards-compliant Layer 2 bridging, VLAN segmentation and
+  loop prevention for a multi-port enterprise device.
+parents:
+- REQ-0001
+notes: The bridging subsystem covers VLAN classification, MAC learning, forwarding,
+  filtering and spanning tree. It must interoperate with third-party 802.1Q bridges.
+owner: Layer 2 Firmware

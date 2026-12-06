@@ -1,0 +1,11 @@
+id: REQ-0016
+title: SNMPv3 Management
+reference: RFC 3411-3418
+status: Active
+rationale: Provides standards-based monitoring and configuration through SNMPv3 with
+  authentication and privacy.
+parents:
+- REQ-0004
+notes: Supports MIB-II, IF-MIB, BRIDGE-MIB and Q-BRIDGE-MIB with USM and VACM security
+  models.
+owner: Management Plane

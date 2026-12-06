@@ -1,0 +1,10 @@
+id: REQ-0058
+title: SFP+ Digital Diagnostics (DDM)
+reference: SFF-8472
+status: Active
+rationale: Enables proactive monitoring of optical transceiver health and link budget.
+parents:
+- REQ-0022
+notes: Exposes temperature, supply voltage, Tx/Rx power and bias current through management
+  interfaces.
+owner: Hardware Engineering

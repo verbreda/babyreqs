@@ -1,0 +1,11 @@
+id: REQ-0037
+title: Equal-Cost Multipath (ECMP)
+reference: RFC 2992
+status: Active
+rationale: Balances traffic across multiple equal-cost next hops to increase available
+  bandwidth.
+parents:
+- REQ-0011
+notes: Supports up to 32 ECMP next hops per prefix with per-flow hashing and resilient
+  failover.
+owner: Layer 3 Firmware

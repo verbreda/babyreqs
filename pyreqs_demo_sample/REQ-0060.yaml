@@ -1,0 +1,10 @@
+id: REQ-0060
+title: Power Consumption Budget
+reference: 80 PLUS, Energy Star
+status: Active
+rationale: Keeps operating cost and thermal load within data-center power budgets.
+parents:
+- REQ-0023
+notes: Typical draw $\le 150\,\text{W}$; maximum draw $\le 220\,\text{W}$ with 80
+  PLUS Platinum efficiency.
+owner: Hardware Engineering

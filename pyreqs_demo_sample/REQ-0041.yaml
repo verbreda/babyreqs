@@ -1,0 +1,9 @@
+id: REQ-0041
+title: ICMP Rate Limiting
+reference: RFC 1812 Section 4.3.2.8
+status: Active
+rationale: Prevents ICMP storms from consuming control-plane CPU and link bandwidth.
+parents:
+- REQ-0013
+notes: Token-bucket rate limiting is applied per interface and per ICMP error type.
+owner: Layer 3 Firmware

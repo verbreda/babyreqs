@@ -1,0 +1,11 @@
+id: REQ-0024
+title: Environmental Specifications
+reference: NEBS GR-63-CORE, ETSI EN 300 019
+status: Active
+rationale: Guarantees reliable operation across the temperature, humidity and vibration
+  range of enterprise and carrier sites.
+parents:
+- REQ-0006
+notes: Specifies operating temperature, humidity, altitude, shock and vibration limits
+  for the platform.
+owner: Hardware Engineering

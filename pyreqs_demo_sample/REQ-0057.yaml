@@ -1,0 +1,10 @@
+id: REQ-0057
+title: Auto-MDI/MDIX & Autonegotiation
+reference: IEEE 802.3ab, Clause 40
+status: Active
+rationale: Simplifies cabling and ensures correct link parameters with any peer device.
+parents:
+- REQ-0022
+notes: Automatically detects straight/crossover wiring and negotiates speed, duplex
+  and flow control.
+owner: Hardware Engineering

@@ -1,0 +1,11 @@
+id: REQ-0061
+title: Operating Temperature Range
+reference: NEBS GR-63-CORE, ETSI EN 300 019
+status: Active
+rationale: Guarantees reliable operation across enterprise wiring closets and carrier
+  sites.
+parents:
+- REQ-0024
+notes: Continuous operation from $-5^\circ\text{C}$ to $+55^\circ\text{C}$ ambient;
+  short-term excursion to $+65^\circ\text{C}$.
+owner: Hardware Engineering

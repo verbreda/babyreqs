@@ -1,0 +1,10 @@
+id: REQ-0052
+title: gNMI Streaming Telemetry
+reference: gNMI 0.10, RFC 7950
+status: Draft
+rationale: Enables high-frequency, model-driven export of operational state for analytics.
+parents:
+- REQ-0019
+notes: Supports sampling intervals down to $100\,\text{ms}$ and on-change subscriptions
+  over gRPC/TLS.
+owner: Management Plane

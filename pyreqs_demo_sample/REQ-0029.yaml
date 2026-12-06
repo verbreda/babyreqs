@@ -1,0 +1,10 @@
+id: REQ-0029
+title: MSTP Instance Capacity & Mapping
+reference: IEEE 802.1Q-2022, Clause 14
+status: Active
+rationale: Enables independent per-VLAN forwarding topologies for load balancing.
+parents:
+- REQ-0008
+notes: Supports up to 64 MST instances with configurable VLAN-to-instance mapping
+  and a single CIST.
+owner: Layer 2 Firmware

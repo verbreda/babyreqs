@@ -1,0 +1,43 @@
+id: REQ-0001
+title: '**Layer 3 Router / Bridge System Overview**'
+reference: IEEE 802.1Q-2022, RFC 1812
+status: Active
+rationale: 'Defines the top-level scope, architecture and conformance baseline for
+  a combined IEEE 802.1Q Layer 2 bridge and RFC 1812 IPv4 Layer 3 router.
+
+
+  - Establishes the bridging and routing planes
+
+  - Anchors all subsystem and component requirements
+
+  - Provides the traceability root for the demo'
+parents: []
+notes: 'This demo repository models a **four-level deep hierarchy** (System > Subsystem
+  > Feature > Component) with 60+ requirements.
+
+
+  Aggregate forwarding capacity: $$C_{fwd} = 120\,\text{Mpps}$$
+
+
+  ```plantuml
+
+  @startuml
+
+  skinparam backgroundcolor transparent
+
+  [Management Plane] --> [Control Plane]
+
+  [Control Plane] --> [Forwarding Engine]
+
+  [Forwarding Engine] --> [Bridge / VLAN]
+
+  [Forwarding Engine] --> [IPv4 Routing]
+
+  [Bridge / VLAN] --> [Physical Ports]
+
+  [IPv4 Routing] --> [Physical Ports]
+
+  @enduml
+
+  ```'
+owner: Systems Architecture

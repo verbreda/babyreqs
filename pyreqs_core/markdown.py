@@ -8,14 +8,39 @@ exporter and by the plain-text conversion used in the CLI.
 from __future__ import annotations
 
 import hashlib
-import html
 import io
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+
+from .markdown_model import (
+    Block,
+    CodeBlock,
+    CodeToken,
+    EmphasisToken,
+    HeadingBlock,
+    HorizontalRuleBlock,
+    ImageToken,
+    InlineToken,
+    LinkToken,
+    ListBlock,
+    ListItem,
+    MathBlock,
+    MathToken,
+    ParagraphBlock,
+    PlantUmlBlock,
+    QuoteBlock,
+    TableBlock,
+    TextToken,
+)
+from .markdown_renderers import (
+    blocks_to_html as _blocks_to_html,
+    blocks_to_plain as _blocks_to_plain,
+    tokens_to_html,
+    tokens_to_plain,
+)
 
 try:  # optional: improves math rendering when available
     import matplotlib
@@ -26,37 +51,43 @@ except Exception:  # pragma: no cover - optional rendering dependency
     _math_to_image = None
 
 
-@dataclass(frozen=True)
-class InlineToken:
-    kind: str
-    text: str = ""
-    href: str = ""
-    path: str = ""
-
-
-@dataclass
-class ListItem:
-    tokens: list[InlineToken] = field(default_factory=list)
-    children: list["Block"] = field(default_factory=list)
-
-
-@dataclass
-class Block:
-    kind: str
-    text: str = ""
-    tokens: list[InlineToken] = field(default_factory=list)
-    level: int = 0
-    ordered: bool = False
-    items: list[ListItem] = field(default_factory=list)
-    children: list["Block"] = field(default_factory=list)
-    header: list[str] = field(default_factory=list)
-    rows: list[list[str]] = field(default_factory=list)
-    path: str = ""
-    note: str = ""
-
-
 _MATH_IMAGE_CACHE: dict[str, str] = {}
 _PLANTUML_IMAGE_CACHE: dict[str, str] = {}
+
+
+class RenderContext:
+    """Own the image caches and markdown entry points for one rendering run."""
+
+    def __init__(
+        self,
+        math_cache: dict[str, str] | None = None,
+        plantuml_cache: dict[str, str] | None = None,
+    ):
+        self.math_cache = _MATH_IMAGE_CACHE if math_cache is None else math_cache
+        self.plantuml_cache = (
+            _PLANTUML_IMAGE_CACHE if plantuml_cache is None else plantuml_cache
+        )
+
+    def render_math(self, formula: str, display: bool) -> str | None:
+        return render_math_image(formula, display, cache=self.math_cache)
+
+    def render_plantuml(self, source: str) -> str | None:
+        return render_plantuml_image(source, cache=self.plantuml_cache)
+
+    def parse(self, text: str) -> list[Block]:
+        return parse_markdown(text, context=self)
+
+    def parse_inline(self, text: str) -> list[InlineToken]:
+        return parse_inline(text, context=self)
+
+    def html(self, text: str, fg_override: str | None = None) -> str:
+        return render_markdown_html(text, fg_override, context=self)
+
+    def plain(self, text: str) -> str:
+        return markdown_to_plain(text, context=self)
+
+
+DEFAULT_CONTEXT = RenderContext()
 
 _INLINE_RE = re.compile(
     r"(?P<code>`[^`]+`)"
@@ -96,27 +127,15 @@ def _safe_href(url: str) -> str:
     return ""
 
 
-def _safe_src(path: str) -> str:
-    """Allow local paths and harmless URLs, but block script/data image sources."""
-
-    cleaned = (path or "").strip()
-    if re.match(r"^(https?://|file://)", cleaned, re.IGNORECASE):
-        return cleaned
-    if os.path.isabs(cleaned) or cleaned.startswith(("./", "../", "#")):
-        return cleaned
-    if re.match(r"^[A-Za-z0-9._/\-]+$", cleaned):
-        return cleaned
-    return ""
-
-
-def render_math_image(formula: str, display: bool) -> str | None:
+def render_math_image(formula: str, display: bool, cache: dict[str, str] | None = None) -> str | None:
     if _math_to_image is None:
         return None
     expression = (formula or "").strip()
     if not expression:
         return None
     key = hashlib.sha1(f"{display}:{expression}".encode("utf-8")).hexdigest()
-    cached = _MATH_IMAGE_CACHE.get(key)
+    cache = _MATH_IMAGE_CACHE if cache is None else cache
+    cached = cache.get(key)
     if cached and os.path.isfile(cached):
         return cached
     path = os.path.join(markdown_cache_dir(), f"math_{key}.png")
@@ -129,7 +148,7 @@ def render_math_image(formula: str, display: bool) -> str | None:
                 handle.write(buffer.getvalue())
         except Exception:
             return None
-    _MATH_IMAGE_CACHE[key] = path
+    cache[key] = path
     return path
 
 
@@ -184,7 +203,7 @@ def plantuml_status() -> str:
     )
 
 
-def render_plantuml_image(source: str) -> str | None:
+def render_plantuml_image(source: str, cache: dict[str, str] | None = None) -> str | None:
     """Render a PlantUML block locally via ``-pipe`` and cache the PNG."""
 
     command = configured_plantuml_command()
@@ -193,7 +212,8 @@ def render_plantuml_image(source: str) -> str | None:
     key = hashlib.sha256(
         ("|".join(command) + "\n" + (source or "")).encode("utf-8")
     ).hexdigest()[:24]
-    cached = _PLANTUML_IMAGE_CACHE.get(key)
+    cache = _PLANTUML_IMAGE_CACHE if cache is None else cache
+    cached = cache.get(key)
     if cached and os.path.isfile(cached):
         return cached
 
@@ -215,28 +235,29 @@ def render_plantuml_image(source: str) -> str | None:
                 handle.write(result.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
-    _PLANTUML_IMAGE_CACHE[key] = path
+    cache[key] = path
     return path
 
 
 _render_plantuml_image = render_plantuml_image
 
 
-def parse_inline(text: str) -> list[InlineToken]:
+def parse_inline(text: str, context: "RenderContext | None" = None) -> list[InlineToken]:
     """Parse inline Markdown into tokens, recursively for emphasis."""
 
     source = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    context = context or DEFAULT_CONTEXT
     tokens: list[InlineToken] = []
     position = 0
 
     def append_text(value: str) -> None:
         if not value:
             return
-        if tokens and tokens[-1].kind == "text":
+        if tokens and isinstance(tokens[-1], TextToken):
             previous = tokens[-1]
-            tokens[-1] = InlineToken("text", previous.text + value)
+            tokens[-1] = TextToken(previous.text + value)
         else:
-            tokens.append(InlineToken("text", value))
+            tokens.append(TextToken(value))
 
     while position < len(source):
         match = _INLINE_RE.search(source, position)
@@ -246,65 +267,59 @@ def parse_inline(text: str) -> list[InlineToken]:
         append_text(source[position : match.start()])
 
         if match.group("code") is not None:
-            tokens.append(InlineToken("code", match.group("code")[1:-1]))
+            tokens.append(CodeToken(match.group("code")[1:-1]))
         elif match.group("math") is not None:
             formula = match.group("displayformula") or match.group("inlineformula") or ""
             display = match.group("displayformula") is not None
             tokens.append(
-                InlineToken(
-                    "math",
-                    formula.strip(),
-                    path=render_math_image(formula, display) or "",
+                MathToken(
+                    text=formula.strip(),
+                    path=context.render_math(formula, display) or "",
                 )
             )
         elif match.group("image") is not None:
             tokens.append(
-                InlineToken(
-                    "image",
-                    match.group("imagetext") or "",
+                ImageToken(
+                    text=match.group("imagetext") or "",
                     href=_safe_href(match.group("imageurl") or ""),
                     path=(match.group("imageurl") or "").strip(),
                 )
             )
         elif match.group("link") is not None:
             tokens.append(
-                _nested_link(
-                    match.group("linktext"),
-                    _safe_href(match.group("linkurl") or ""),
+                LinkToken(
+                    href=_safe_href(match.group("linkurl") or ""),
+                    children=tuple(parse_inline(match.group("linktext"), context)),
                 )
             )
         elif match.group("strong") is not None:
             inner = match.group("strongtext") or match.group("strongtext2") or ""
-            tokens.append(_nested("strong", inner))
+            tokens.append(
+                EmphasisToken(
+                    kind="strong", children=tuple(parse_inline(inner, context))
+                )
+            )
         elif match.group("strike") is not None:
             inner = match.group("striketext") or ""
-            tokens.append(_nested("strike", inner))
+            tokens.append(
+                EmphasisToken(
+                    kind="strike", children=tuple(parse_inline(inner, context))
+                )
+            )
         elif match.group("em") is not None:
             inner = match.group("emtext") or match.group("emtext2") or ""
-            tokens.append(_nested("em", inner))
+            tokens.append(
+                EmphasisToken(
+                    kind="em", children=tuple(parse_inline(inner, context))
+                )
+            )
         position = match.end()
 
     return tokens
 
 
-# InlineToken is frozen; attach nested tokens via a lightweight subclass is
-# awkward.  Use a separate token kind that stores nested tokens in ``text``.
-@dataclass(frozen=True)
-class _NestedToken(InlineToken):
-    children: tuple[InlineToken, ...] = ()
-
-
-def _nested(kind: str, inner: str) -> InlineToken:
-    return _NestedToken(kind, "", "", "", tuple(parse_inline(inner)))  # type: ignore[call-arg]
-
-
-def _nested_link(label: str, href: str) -> InlineToken:
-    return _NestedToken("link", "", href, "", tuple(parse_inline(label)))  # type: ignore[call-arg]
-
-
 def _inline_children(token: InlineToken) -> list[InlineToken]:
-    children = getattr(token, "children", None)
-    return list(children) if children else []
+    return list(token.children)
 
 
 def _indent(line: str) -> int:
@@ -321,9 +336,9 @@ def _list_match(line: str):
     return None
 
 
-def _parse_list(lines: list[str], start: int, match) -> tuple[Block, int]:
+def _parse_list(lines: list[str], start: int, match, context=None) -> tuple[Block, int]:
     base_indent, ordered, _ = match
-    block = Block(kind="list", ordered=ordered)
+    block = ListBlock(ordered=ordered)
     index = start
 
     while index < len(lines):
@@ -355,8 +370,10 @@ def _parse_list(lines: list[str], start: int, match) -> tuple[Block, int]:
                 index += 1
                 continue
             break
-        children = parse_markdown("\n".join(continuation)) if continuation else []
-        block.items.append(ListItem(tokens=parse_inline(item_text), children=children))
+        children = parse_markdown("\n".join(continuation), context) if continuation else []
+        block.items.append(
+            ListItem(tokens=parse_inline(item_text, context), children=children)
+        )
 
     return block, index
 
@@ -370,9 +387,10 @@ def _split_table_row(line: str) -> list[str]:
     return [cell.strip() for cell in stripped.split("|")]
 
 
-def parse_markdown(text: str) -> list[Block]:
+def parse_markdown(text: str, context: "RenderContext | None" = None) -> list[Block]:
     """Parse Markdown into blocks used by HTML, plain text and PDF output."""
 
+    context = context or DEFAULT_CONTEXT
     raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     lines = raw.split("\n")
     blocks: list[Block] = []
@@ -399,26 +417,24 @@ def parse_markdown(text: str) -> list[Block]:
                 index += 1
             content = "\n".join(body)
             if info.startswith("plantuml") or content.lstrip().lower().startswith("@startuml"):
-                path = render_plantuml_image(content)
+                path = context.render_plantuml(content)
                 blocks.append(
-                    Block(
-                        kind="plantuml",
+                    PlantUmlBlock(
                         text=content,
                         path=path or "",
                         note="" if path else plantuml_status(),
                     )
                 )
             else:
-                blocks.append(Block(kind="code", text=content, level=info))
+                blocks.append(CodeBlock(text=content, level=info))
             continue
 
         heading = _HEADING_RE.match(line)
         if heading:
             blocks.append(
-                Block(
-                    kind="heading",
+                HeadingBlock(
                     level=len(heading.group(1)),
-                    tokens=parse_inline(heading.group(2)),
+                    tokens=parse_inline(heading.group(2), context),
                 )
             )
             index += 1
@@ -428,11 +444,10 @@ def parse_markdown(text: str) -> list[Block]:
         if display_math_start:
             formula = display_math_start.group(1).strip()
             blocks.append(
-                Block(
-                    kind="math",
+                MathBlock(
                     text=formula,
-                    tokens=parse_inline(formula),
-                    path=render_math_image(formula, True) or "",
+                    tokens=parse_inline(formula, context),
+                    path=context.render_math(formula, True) or "",
                 )
             )
             index += 1
@@ -448,17 +463,16 @@ def parse_markdown(text: str) -> list[Block]:
                 index += 1
             formula = "\n".join(formula_lines).strip()
             blocks.append(
-                Block(
-                    kind="math",
+                MathBlock(
                     text=formula,
-                    tokens=parse_inline(formula),
-                    path=render_math_image(formula, True) or "",
+                    tokens=parse_inline(formula, context),
+                    path=context.render_math(formula, True) or "",
                 )
             )
             continue
 
         if _HR_RE.match(line):
-            blocks.append(Block(kind="hr"))
+            blocks.append(HorizontalRuleBlock())
             index += 1
             continue
 
@@ -467,12 +481,14 @@ def parse_markdown(text: str) -> list[Block]:
             while index < len(lines) and lines[index].lstrip().startswith(">"):
                 quote_lines.append(re.sub(r"^\s*>\s?", "", lines[index]))
                 index += 1
-            blocks.append(Block(kind="quote", children=parse_markdown("\n".join(quote_lines))))
+            blocks.append(
+                QuoteBlock(children=parse_markdown("\n".join(quote_lines), context))
+            )
             continue
 
         list_match = _list_match(line)
         if list_match:
-            block, index = _parse_list(lines, index, list_match)
+            block, index = _parse_list(lines, index, list_match, context)
             blocks.append(block)
             continue
 
@@ -487,13 +503,15 @@ def parse_markdown(text: str) -> list[Block]:
             while index < len(lines) and lines[index].strip() and "|" in lines[index]:
                 rows.append(_split_table_row(lines[index]))
                 index += 1
-            blocks.append(Block(kind="table", header=header, rows=rows))
+            blocks.append(TableBlock(header=header, rows=rows))
             continue
 
         setext = _SETEXT_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
         if setext and line.strip():
             level = 1 if "=" in setext.group(1) else 2
-            blocks.append(Block(kind="heading", level=level, tokens=parse_inline(line.strip())))
+            blocks.append(
+                HeadingBlock(level=level, tokens=parse_inline(line.strip(), context))
+            )
             index += 2
             continue
 
@@ -523,7 +541,9 @@ def parse_markdown(text: str) -> list[Block]:
                 break
             paragraph.append(next_line)
             index += 1
-        blocks.append(Block(kind="paragraph", tokens=parse_inline("\n".join(paragraph))))
+        blocks.append(
+            ParagraphBlock(tokens=parse_inline("\n".join(paragraph), context))
+        )
 
     return blocks
 
@@ -531,116 +551,11 @@ def parse_markdown(text: str) -> list[Block]:
 _parse_markdown = parse_markdown
 
 
-def _image_html(path: str, alt: str, style: str = "") -> str:
-    source = _safe_src(path)
-    if not source:
-        return f"<code>{html.escape(alt)}</code>"
-    style_attr = f' style="{html.escape(style, quote=True)}"' if style else ""
-    return (
-        f'<img src="{html.escape(source, quote=True)}" '
-        f'alt="{html.escape(alt, quote=True)}"{style_attr}>'
-    )
-
-
-def tokens_to_html(tokens: list[InlineToken]) -> str:
-    parts: list[str] = []
-    for token in tokens:
-        if token.kind == "text":
-            parts.append(html.escape(token.text).replace("\n", "<br>"))
-        elif token.kind == "code":
-            parts.append(f"<code>{html.escape(token.text)}</code>")
-        elif token.kind in ("strong", "em", "strike"):
-            inner = tokens_to_html(_inline_children(token))
-            if token.kind == "strong":
-                parts.append(f"<b>{inner}</b>")
-            elif token.kind == "em":
-                parts.append(f"<i>{inner}</i>")
-            else:
-                parts.append(f'<span style="text-decoration:line-through;">{inner}</span>')
-        elif token.kind == "link":
-            label = tokens_to_html(_inline_children(token)) or html.escape(token.text)
-            if token.href:
-                parts.append(f'<a href="{html.escape(token.href, quote=True)}">{label}</a>')
-            else:
-                parts.append(label)
-        elif token.kind == "image":
-            parts.append(_image_html(token.path, token.text or "image", "max-width:100%;"))
-        elif token.kind == "math":
-            parts.append(_image_html(token.path, token.text or "formula", "vertical-align:middle;"))
-    return "".join(parts)
-
-
-def _blocks_to_html(blocks: list[Block]) -> str:
-    output: list[str] = []
-    for block in blocks:
-        if block.kind == "paragraph":
-            output.append(f'<div style="margin:2px 0 2px 0;">{tokens_to_html(block.tokens)}</div>')
-        elif block.kind == "heading":
-            size = max(10, 16 - (block.level - 1) * 2)
-            output.append(
-                f'<div style="font-size:{size}px; font-weight:bold; margin:4px 0 2px 0;">'
-                f"{tokens_to_html(block.tokens)}</div>"
-            )
-        elif block.kind == "list":
-            tag = "ol" if block.ordered else "ul"
-            items = []
-            for item in block.items:
-                nested = _blocks_to_html(item.children)
-                items.append(f"<li>{tokens_to_html(item.tokens)}{nested}</li>")
-            output.append(f'<{tag} style="margin:2px 0 2px 16px;">{"".join(items)}</{tag}>')
-        elif block.kind == "quote":
-            output.append(
-                '<div style="margin:4px 0 4px 0; padding-left:8px; '
-                'border-left:3px solid #D0D7DE; color:#57606A;">'
-                f"{_blocks_to_html(block.children)}</div>"
-            )
-        elif block.kind == "code":
-            output.append(
-                '<div style="margin:4px 0 4px 0; padding:4px; background-color:#F6F8FA; '
-                'border:1px solid #D0D7DE;"><pre><code>'
-                f"{html.escape(block.text)}</code></pre></div>"
-            )
-        elif block.kind == "math":
-            if block.path:
-                output.append(
-                    '<div style="margin:4px 0 4px 0;">'
-                    f"{_image_html(block.path, block.text or 'formula')}</div>"
-                )
-            else:
-                output.append(f"<div><code>{html.escape(block.text)}</code></div>")
-        elif block.kind == "plantuml":
-            if block.path:
-                output.append(
-                    '<div style="margin:6px 0 6px 0; text-align:center;">'
-                    f"{_image_html(block.path, 'PlantUML diagram', 'max-width:100%;')}</div>"
-                )
-            else:
-                source = html.escape(block.text)
-                note = html.escape(block.note or "PlantUML renderer unavailable")
-                output.append(
-                    '<div style="margin:4px 0 4px 0; padding:4px; '
-                    'background-color:#FFF8E6; border:1px solid #FFE0B2;">'
-                    f"<div><b>PlantUML diagram not rendered</b>: {note}</div>"
-                    f"<pre><code>{source}</code></pre></div>"
-                )
-        elif block.kind == "table":
-            header = "".join(f"<th>{html.escape(cell)}</th>" for cell in block.header)
-            rows = "".join(
-                "<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
-                for row in block.rows
-            )
-            output.append(
-                '<table border="1" cellpadding="3" cellspacing="0" '
-                f'style="margin:4px 0 4px 0;"><tr>{header}</tr>{rows}</table>'
-            )
-        elif block.kind == "hr":
-            output.append('<hr style="border:0; border-top:1px solid #D0D7DE;">')
-    return "\n".join(output)
-
-
-def render_markdown_html(text: str, fg_override: str | None = None) -> str:
+def render_markdown_html(
+    text: str, fg_override: str | None = None, context: RenderContext | None = None
+) -> str:
     fg = fg_override or "#1F2328"
-    body = _blocks_to_html(parse_markdown(text))
+    body = _blocks_to_html(parse_markdown(text, context))
     if not body:
         return ""
     return (
@@ -652,53 +567,8 @@ def render_markdown_html(text: str, fg_override: str | None = None) -> str:
 _render_markdown_html = render_markdown_html
 
 
-def tokens_to_plain(tokens: list[InlineToken]) -> str:
-    parts: list[str] = []
-    for token in tokens:
-        if token.kind == "text":
-            parts.append(token.text)
-        elif token.kind == "code":
-            parts.append(token.text)
-        elif token.kind in ("strong", "em", "strike"):
-            parts.append(tokens_to_plain(_inline_children(token)))
-        elif token.kind == "link":
-            parts.append(tokens_to_plain(_inline_children(token)) or token.text)
-        elif token.kind == "image":
-            parts.append(token.text or "image")
-        elif token.kind == "math":
-            parts.append(token.text)
-    return "".join(parts)
-
-
-def _blocks_to_plain(blocks: list[Block]) -> str:
-    lines: list[str] = []
-    for block in blocks:
-        if block.kind in ("paragraph", "heading"):
-            lines.append(tokens_to_plain(block.tokens))
-        elif block.kind == "list":
-            for index, item in enumerate(block.items, start=1):
-                marker = f"{index}." if block.ordered else "-"
-                lines.append(f"{marker} {tokens_to_plain(item.tokens)}")
-                lines.extend(_blocks_to_plain(item.children).splitlines())
-        elif block.kind == "quote":
-            lines.extend("> " + line for line in _blocks_to_plain(block.children).splitlines())
-        elif block.kind == "code":
-            lines.extend(block.text.splitlines())
-        elif block.kind == "math":
-            lines.append(block.text)
-        elif block.kind == "plantuml":
-            lines.append("[PlantUML diagram]")
-        elif block.kind == "table":
-            lines.append(" | ".join(block.header))
-            for row in block.rows:
-                lines.append(" | ".join(row))
-        elif block.kind == "hr":
-            lines.append("---")
-    return "\n".join(line for line in lines if line.strip())
-
-
-def markdown_to_plain(text: str) -> str:
-    return _blocks_to_plain(parse_markdown(text)).strip()
+def markdown_to_plain(text: str, context: RenderContext | None = None) -> str:
+    return _blocks_to_plain(parse_markdown(text, context)).strip()
 
 
 _markdown_to_plain = markdown_to_plain

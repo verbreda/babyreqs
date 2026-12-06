@@ -1,0 +1,10 @@
+id: REQ-0050
+title: NETCONF over SSH
+reference: RFC 6241, RFC 6242
+status: Active
+rationale: Provides secure, transactional configuration sessions for automation clients.
+parents:
+- REQ-0018
+notes: Supports candidate datastore, confirmed-commit and rollback-on-error with SSH
+  transport.
+owner: Management Plane

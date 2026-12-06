@@ -1,0 +1,9 @@
+id: REQ-0048
+title: Severity Levels & Transport
+reference: RFC 5424, RFC 5425
+status: Active
+rationale: Ensures events reach collectors reliably and are prioritized by severity.
+parents:
+- REQ-0017
+notes: Supports syslog severities 0-7 over UDP, TCP and TLS with per-destination filtering.
+owner: Management Plane

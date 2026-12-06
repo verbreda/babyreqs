@@ -1,0 +1,11 @@
+id: REQ-0004
+title: '**Network Management Subsystem**'
+reference: RFC 3411-3418, RFC 6241, RFC 5424
+status: In Review
+rationale: Enables observability, configuration and fault management through standard
+  management protocols.
+parents:
+- REQ-0001
+notes: Supports SNMPv3, NETCONF/YANG, RESTCONF, syslog and streaming telemetry with
+  role-based access control.
+owner: Management Plane

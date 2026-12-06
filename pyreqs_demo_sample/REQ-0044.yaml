@@ -1,0 +1,10 @@
+id: REQ-0044
+title: Traffic Classification & Marking
+reference: RFC 2474, IEEE 802.1Q-2022 Clause 8.6
+status: Active
+rationale: Assigns traffic classes based on VLAN PCP, DSCP, ACL and port trust settings.
+parents:
+- REQ-0015
+notes: Supports trust modes (untrusted, 802.1p, DSCP) with per-hop behaviour remapping
+  and policers.
+owner: QoS Firmware

@@ -1,0 +1,11 @@
+id: REQ-0047
+title: Traps & Informs
+reference: RFC 3414, RFC 3418
+status: Active
+rationale: Delivers asynchronous alerts for link, power, authentication and topology
+  events.
+parents:
+- REQ-0016
+notes: Configurable trap destinations with SNMPv3 authPriv; informs are retried until
+  acknowledged.
+owner: Management Plane

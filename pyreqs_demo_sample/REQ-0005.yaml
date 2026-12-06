@@ -1,0 +1,11 @@
+id: REQ-0005
+title: '**Security & Access Control Subsystem**'
+reference: RFC 2827, NIST SP 800-41, FIPS 140-3
+status: Active
+rationale: Protects the control, management and data planes from unauthorized access
+  and spoofing attacks.
+parents:
+- REQ-0001
+notes: Applies ingress/egress ACLs, management authentication and cryptographic protections
+  across all planes.
+owner: Security Engineering

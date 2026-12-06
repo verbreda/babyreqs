@@ -1,0 +1,11 @@
+title: Layer 3 Router / Bridge Requirements
+subtitle: IEEE 802.1Q-2022 Bridging and RFC 1812 IPv4 Routing Specification
+version: '3.0'
+date: '2026-12-06'
+author: Network Systems Engineering
+classification: Confidential
+fields:
+  Document ID: L3RB-REQ_SPEC_01
+  Project Code: BRIDGE-ROUTER
+  Approval: Approved for Engineering
+  Standards Baseline: IEEE 802.1Q-2022 / RFC 1812

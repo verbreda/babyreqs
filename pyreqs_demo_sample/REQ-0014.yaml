@@ -1,0 +1,11 @@
+id: REQ-0014
+title: IP Fragmentation & Reassembly
+reference: RFC 1812 Section 4.2, RFC 8201
+status: Active
+rationale: Handles datagrams larger than the egress MTU and reassembles inbound fragments
+  where permitted.
+parents:
+- REQ-0003
+notes: Implements path MTU discovery and safe fragment handling to resist fragmentation-based
+  attacks.
+owner: Layer 3 Firmware

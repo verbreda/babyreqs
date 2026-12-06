@@ -1,0 +1,11 @@
+id: REQ-0039
+title: Proxy ARP Support
+reference: RFC 1027
+status: Deferred
+rationale: Allows hosts on different subnets to reach each other without changing
+  their default gateway.
+parents:
+- REQ-0012
+notes: Proxy ARP is disabled by default and can be enabled per interface for legacy
+  deployments.
+owner: Layer 3 Firmware

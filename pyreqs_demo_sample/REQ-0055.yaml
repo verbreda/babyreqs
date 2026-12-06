@@ -1,0 +1,10 @@
+id: REQ-0055
+title: RBAC Roles & Privilege Levels
+reference: ANSI/INCITS 359
+status: Active
+rationale: Enforces least privilege for administrators and automation accounts.
+parents:
+- REQ-0021
+notes: 'Four roles: Viewer, Operator, Administrator and Security Officer, each with
+  explicit command scopes.'
+owner: Security Engineering

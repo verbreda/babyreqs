@@ -1,0 +1,10 @@
+id: REQ-0062
+title: Shock & Vibration Resilience
+reference: NEBS GR-63-CORE, Section 4
+status: Active
+rationale: Ensures the device survives shipping and seismic events without functional
+  damage.
+parents:
+- REQ-0024
+notes: Passes packaged drop, operational vibration and earthquake zone-4 shock profiles.
+owner: Hardware Engineering

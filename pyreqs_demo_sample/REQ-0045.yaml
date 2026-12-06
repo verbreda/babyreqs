@@ -1,0 +1,11 @@
+id: REQ-0045
+title: Egress Scheduling & Shaping
+reference: RFC 2475, IEEE 802.1Q-2022 Clause 8.6.7
+status: Active
+rationale: Controls queue servicing and output rate to meet latency and bandwidth
+  objectives.
+parents:
+- REQ-0015
+notes: 8 queues per port with strict priority plus DWRR; per-queue and per-port shaping
+  supported.
+owner: QoS Firmware

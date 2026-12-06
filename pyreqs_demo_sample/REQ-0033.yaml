@@ -1,0 +1,11 @@
+id: REQ-0033
+title: MAC Table Capacity & Aging
+reference: IEEE 802.1Q-2022, Clause 8.7
+status: Active
+rationale: Ensures correct unicast forwarding at scale without flooding established
+  destinations.
+parents:
+- REQ-0010
+notes: Supports $\ge 32{,}000$ MAC entries with a configurable aging time of 10-1,000,000
+  seconds (default 300 s).
+owner: Layer 2 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0046
+title: MIB-II Object Support
+reference: RFC 1213, RFC 2863
+status: Active
+rationale: Exposes standard interface and system statistics to third-party management
+  systems.
+parents:
+- REQ-0016
+notes: Implements system, interfaces, ip, icmp, tcp and udp groups of MIB-II plus
+  IF-MIB.
+owner: Management Plane

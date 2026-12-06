@@ -1,0 +1,10 @@
+id: REQ-0059
+title: Dual PSU Failover
+reference: IEC 62368-1
+status: Active
+rationale: Eliminates a single point of failure in the power delivery path.
+parents:
+- REQ-0023
+notes: Automatic failover to the surviving PSU in $< 10\,\text{ms}$ with no packet
+  loss.
+owner: Hardware Engineering

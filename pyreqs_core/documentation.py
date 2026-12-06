@@ -4,9 +4,9 @@ DOCUMENTATION = """# pyreqs Documentation
 
 ## Overview
 pyreqs is a graphical editor for requirements stored as YAML files in a
-git repository. Each requirement is one `REQ_*.yaml` file. Files that do not
-match `REQ_*.yaml` are ignored, so `README.md` and other notes are safe to keep
-alongside requirements.
+git repository. Each requirement is one `REQ-*.yaml` file (the legacy
+`REQ_*.yaml` form is also accepted). Files that do not match are ignored, so
+`README.md` and other notes are safe to keep alongside requirements.
 
 A headless `pyreqs-cli` command is also available for validation, listing and
 exporting repositories without starting the GUI.
@@ -15,13 +15,13 @@ exporting repositories without starting the GUI.
 Each requirement file is a YAML mapping with requirement fields.
 
 ```yaml
-id: REQ-001
+id: REQ-0001
 title: Bridge shall support VLAN-aware forwarding
 reference: IEEE 802.1Q-2022, Clause 6
 status: Active
 rationale: ''
 parents:
-  - REQ-002
+  - REQ-0002
 notes: |
   Notes go here and may span multiple paragraphs.
 ```

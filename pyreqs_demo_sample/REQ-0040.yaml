@@ -1,0 +1,11 @@
+id: REQ-0040
+title: ICMP Error Message Handling
+reference: RFC 792, RFC 1812 Section 4.3.2
+status: Active
+rationale: Informs sources of unreachable destinations, fragmentation needs and TTL
+  expiry.
+parents:
+- REQ-0013
+notes: Generates Destination Unreachable, Time Exceeded and Parameter Problem messages
+  per RFC 1812.
+owner: Layer 3 Firmware

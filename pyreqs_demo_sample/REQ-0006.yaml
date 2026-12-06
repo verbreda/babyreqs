@@ -1,0 +1,11 @@
+id: REQ-0006
+title: '**Hardware Platform Subsystem**'
+reference: IEEE 802.3, NEBS GR-63-CORE
+status: Active
+rationale: Defines the physical interfaces, power architecture and environmental envelope
+  of the device.
+parents:
+- REQ-0001
+notes: Includes copper and optical ports, redundant power supplies and carrier-grade
+  environmental tolerances.
+owner: Hardware Engineering

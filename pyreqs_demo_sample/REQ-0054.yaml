@@ -1,0 +1,10 @@
+id: REQ-0054
+title: Ingress & Egress Filtering
+reference: RFC 2827
+status: Active
+rationale: Blocks spoofed source addresses and unauthorized traffic in both directions.
+parents:
+- REQ-0020
+notes: Ingress filtering is enabled on all external ports; egress ACLs apply per-port
+  and per-VLAN.
+owner: Security Engineering

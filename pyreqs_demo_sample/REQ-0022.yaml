@@ -1,0 +1,11 @@
+id: REQ-0022
+title: Physical Ethernet Ports
+reference: IEEE 802.3ab, IEEE 802.3ae
+status: Active
+rationale: Provides the physical connectivity for copper access and optical uplink
+  interfaces.
+parents:
+- REQ-0006
+notes: 24x 1G RJ45 access ports plus 4x 10G SFP+ uplink ports with per-port link and
+  activity indication.
+owner: Hardware Engineering

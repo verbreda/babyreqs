@@ -1,0 +1,11 @@
+id: REQ-0019
+title: Streaming Telemetry
+reference: gNMI 0.10, RFC 7950
+status: Draft
+rationale: Delivers high-frequency operational data to collectors for analytics and
+  closed-loop automation.
+parents:
+- REQ-0004
+notes: Supports gNMI subscribe (stream and on-change) for interface, queue and route
+  counters.
+owner: Management Plane

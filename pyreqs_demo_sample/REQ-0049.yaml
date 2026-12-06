@@ -1,0 +1,10 @@
+id: REQ-0049
+title: Local Log Buffer & Rotation
+reference: RFC 5424
+status: Active
+rationale: Preserves recent events locally when remote collectors are unreachable.
+parents:
+- REQ-0017
+notes: Ring buffer holds $\ge 50{,}000$ messages; persistent file logging supports
+  size-based rotation.
+owner: Management Plane

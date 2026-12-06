@@ -1,0 +1,10 @@
+id: REQ-0032
+title: Load-Balancing Hash Distribution
+reference: IEEE 802.1AX-2020, Clause 5.2
+status: Active
+rationale: Distributes traffic evenly across member links to maximize aggregate throughput.
+parents:
+- REQ-0009
+notes: Configurable hashing over L2/L3/L4 fields; distribution skew shall stay within
+  10% for large flows.
+owner: Layer 2 Firmware

@@ -1,0 +1,10 @@
+id: REQ-0025
+title: VLAN ID Range & PVID Assignment
+reference: IEEE 802.1Q-2022, Clause 5.6
+status: Active
+rationale: Defines the usable VLAN identifier space and default port VLAN behaviour.
+parents:
+- REQ-0007
+notes: Supports VLAN IDs 1-4094. VLAN 1 is the default PVID. The reserved IDs 0 and
+  4095 are never forwarded.
+owner: Layer 2 Firmware

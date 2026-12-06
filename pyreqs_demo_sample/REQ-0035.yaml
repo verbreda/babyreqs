@@ -1,0 +1,10 @@
+id: REQ-0035
+title: Wire-Speed Longest-Prefix Match
+reference: RFC 1812, Section 4.1
+status: Active
+rationale: Guarantees line-rate forwarding with no packet loss while performing LPM
+  lookups.
+parents:
+- REQ-0011
+notes: Hardware trie supports IPv4 LPM at full port rate; lookup latency $< 200\,\text{ns}$.
+owner: Layer 3 Firmware

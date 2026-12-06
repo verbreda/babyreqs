@@ -1,0 +1,11 @@
+id: REQ-0021
+title: Authentication & RBAC
+reference: RFC 4253, RFC 8446, ANSI/INCITS 359
+status: Active
+rationale: Ensures only authenticated and authorized administrators can access management
+  functions.
+parents:
+- REQ-0005
+notes: Supports local and remote (TACACS+/RADIUS) authentication with role-based command
+  authorization.
+owner: Security Engineering

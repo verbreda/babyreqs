@@ -28,4 +28,4 @@ pyreqs-cli = "pyreqs_cli:main"
 py-modules = ["pyreqs", "pyreqs_cli"]
 
 [tool.setuptools.packages.find]
-include = ["pyreqs_core*"]
+include = ["pyreqs_core*", "pyreqs_gui*"]

@@ -1,0 +1,11 @@
+id: REQ-0007
+title: VLAN & IEEE 802.1Q Tagging
+reference: IEEE 802.1Q-2022, Clause 5.6
+status: Active
+rationale: Segments the bridged domain into isolated broadcast domains using 802.1Q
+  VLAN tags.
+parents:
+- REQ-0002
+notes: Supports access, trunk and hybrid port modes with per-port VLAN membership
+  and PVID assignment.
+owner: Layer 2 Firmware

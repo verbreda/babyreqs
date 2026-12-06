@@ -1,0 +1,11 @@
+id: REQ-0038
+title: ARP Cache & Gratuitous ARP
+reference: RFC 826, RFC 5227
+status: Active
+rationale: Maintains accurate IPv4-to-MAC bindings and detects address conflicts on
+  the local segment.
+parents:
+- REQ-0012
+notes: Configurable ARP cache size and aging; gratuitous ARP is sent on link-up and
+  address change.
+owner: Layer 3 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0015
+title: QoS & Differentiated Services
+reference: RFC 2474, IEEE 802.1Q-2022 Clause 8.6
+status: Active
+rationale: Provides predictable latency and bandwidth for latency-sensitive and business-critical
+  traffic.
+parents:
+- REQ-0003
+notes: Maps 802.1p PCP and DSCP values to internal traffic classes with per-port scheduling
+  and shaping.
+owner: QoS Firmware

@@ -1,0 +1,11 @@
+id: REQ-0026
+title: QinQ / IEEE 802.1ad Double Tagging
+reference: IEEE 802.1ad-2005
+status: Active
+rationale: Allows service providers to encapsulate customer VLANs inside a provider
+  VLAN tag.
+parents:
+- REQ-0007
+notes: Supports 0x8100 and 0x88A8 TPIDs with configurable outer-tag insertion on ingress
+  and removal on egress.
+owner: Layer 2 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0027
+title: VLAN Translation & Ingress Filtering
+reference: IEEE 802.1Q-2022, Clause 6.9
+status: In Review
+rationale: Maps VLAN IDs between network segments and drops frames arriving on incorrect
+  VLANs.
+parents:
+- REQ-0007
+notes: Per-port translation tables support 1:1 and 1:N remapping; ingress filtering
+  is enabled by default.
+owner: Layer 2 Firmware

@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -22,73 +21,72 @@ from .common import (
     KNOWN_META_KEYS,
     REQUIREMENT_FILE_PREFIX,
     REQUIREMENT_FILE_SUFFIX,
+    REQUIREMENT_ID_PREFIX,
     STATUS_CHOICES,
     TITLE_FILE_NAMES,
     CommitResult,
     RequirementLoadResult,
     ValidationIssue,
     WritePlan,
+    stringify,
 )
+from .errors import RepositoryError, ValidationError
+from .git import GitClient
+from .model import Requirement, RequirementSet, as_requirement
 
 
-def run_git(repo_path: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", repo_path, *args],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+def run_git(repo_path: str, *args: str):
+    return GitClient(repo_path).run(*args)
 
 
 _run_git = run_git
 
 
-def git_error(result: subprocess.CompletedProcess[str]) -> str:
-    return (result.stderr or result.stdout or "git command failed").strip()
+def git_error(result) -> str:
+    return GitClient.error(result)
 
 
 _git_error = git_error
-
-
-def stringify(value) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, (list, tuple)):
-        return ", ".join(stringify(item) for item in value)
-    return str(value)
-
-
 _stringify = stringify
 
 
 def requirement_filename(req_id: str) -> str:
-    """Build a filename that always matches REQ_*.yaml."""
+    """Build a filename that mirrors the requirement id (``REQ-0001.yaml``).
+
+    Unsafe characters are replaced, and legacy underscore ids are normalised to
+    the canonical hyphen form so the file name matches the id exactly.
+    """
     sanitized = re.sub(r"[^A-Za-z0-9._-]+", "_", (req_id or "").strip())
-    sanitized = sanitized.replace("-", "_").strip("._")
-    if sanitized[:4].upper() == REQUIREMENT_FILE_PREFIX:
-        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[4:]}"
-    elif (
-        sanitized[:3].upper() == "REQ"
-        and (len(sanitized) == 3 or sanitized[3].isdigit())
+    sanitized = sanitized.strip("._")
+    upper = sanitized.upper()
+    if upper.startswith("REQ-") or upper.startswith("REQ_"):
+        sanitized = f"{REQUIREMENT_ID_PREFIX}{sanitized[4:]}"
+    elif upper.startswith("REQ") and (
+        len(sanitized) == 3 or not sanitized[3].isalnum()
     ):
-        stem = f"{REQUIREMENT_FILE_PREFIX}{sanitized[3:].lstrip('_')}"
+        sanitized = f"{REQUIREMENT_ID_PREFIX}{sanitized[3:].lstrip('_-')}"
     else:
-        stem = (
-            f"{REQUIREMENT_FILE_PREFIX}{sanitized}"
+        sanitized = (
+            f"{REQUIREMENT_ID_PREFIX}{sanitized}"
             if sanitized
-            else f"{REQUIREMENT_FILE_PREFIX}requirement"
+            else f"{REQUIREMENT_ID_PREFIX}requirement"
         )
-    return f"{stem}{REQUIREMENT_FILE_SUFFIX}"
+    return f"{sanitized}{REQUIREMENT_FILE_SUFFIX}"
 
 
 _requirement_filename = requirement_filename
 
 
 def is_requirement_filename(filename: str) -> bool:
+    """Return whether ``filename`` is a requirement file.
+
+    Both the canonical ``REQ-*.yaml`` form and the legacy ``REQ_*.yaml`` form
+    are accepted so existing repositories keep loading.
+    """
+
+    upper = filename.upper()
     return (
-        filename.startswith(REQUIREMENT_FILE_PREFIX)
+        (upper.startswith(REQUIREMENT_ID_PREFIX) or upper.startswith(REQUIREMENT_FILE_PREFIX))
         and filename.lower().endswith(REQUIREMENT_FILE_SUFFIX)
     )
 
@@ -102,7 +100,7 @@ def read_requirement_yaml(path: str) -> dict:
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        raise ValueError("requirement YAML must be a mapping")
+        raise ValidationError("requirement YAML must be a mapping")
     return data
 
 
@@ -144,12 +142,13 @@ _repository_fingerprint = repository_fingerprint
 def load_requirement_rows(repo_path: str) -> RequirementLoadResult:
     """Load requirements from YAML files.
 
-    Files that match ``REQ_*.yaml`` but cannot be parsed (or have no id) are
-    reported as warnings and placed in ``protected_files``.  Protected files
-    are never deleted by ``build_write_plan``.
+    Files that match ``REQ-*.yaml`` (or legacy ``REQ_*.yaml``) but cannot be
+    parsed (or have no id) are reported as warnings and placed in
+    ``protected_files``.  Protected files are never deleted by
+    ``build_write_plan``.
     """
 
-    rows: list[dict] = []
+    rows: list[Requirement] = []
     parent_links: set[tuple[str, str]] = set()
     warnings: list[str] = []
     custom_columns: list[str] = []
@@ -186,10 +185,8 @@ def load_requirement_rows(repo_path: str) -> RequirementLoadResult:
                     continue
                 seen_custom.add(key_name)
                 custom_columns.append(key_name)
-            values = {key: stringify(meta.get(key)) for key in BASE_COLUMNS}
-            for column in custom_columns:
-                values.setdefault(column, stringify(meta.get(column)))
-            rows.append({"rowid": None, "filename": filename, "values": values})
+            row = Requirement.from_metadata(meta, filename=filename)
+            rows.append(row)
             for parent in parents_meta:
                 parent_code = stringify(parent).strip()
                 if parent_code and parent_code != req_id:
@@ -200,11 +197,11 @@ def load_requirement_rows(repo_path: str) -> RequirementLoadResult:
 
     for row in rows:
         for column in custom_columns:
-            row["values"].setdefault(column, "")
+            row.values.setdefault(column, "")
 
-    rows.sort(key=lambda row: (row["values"].get("id", "").lower(), row["values"].get("id", "")))
+    rows.sort(key=lambda row: (row.id.lower(), row.id))
     for row_number, row in enumerate(rows, start=1):
-        row["rowid"] = str(row_number)
+        row.rowid = str(row_number)
 
     return RequirementLoadResult(
         rows, parent_links, warnings, custom_columns, protected_files, fingerprint
@@ -215,104 +212,40 @@ _load_requirement_rows = load_requirement_rows
 
 
 def validate_rows(
-    rows: list[dict],
+    rows: list[dict] | list[Requirement],
     parent_links: set[tuple[str, str]] | None = None,
     protected_files: set[str] | None = None,
 ) -> list[ValidationIssue]:
     """Return save-time issues: errors block saving, warnings do not."""
 
-    issues: list[ValidationIssue] = []
-    seen_ids: set[str] = set()
-    valid_ids: set[str] = set()
-
-    for index, row in enumerate(rows, start=1):
-        filename = row.get("filename") or f"row {index}"
-        values = row.get("values", {})
-        req_id = stringify(values.get("id")).strip()
-        title = stringify(values.get("title")).strip()
-        status = stringify(values.get("status")).strip() or "Draft"
-        if not req_id:
-            issues.append(ValidationIssue(filename, f"row {index} is missing an id"))
-        elif req_id.lower() in seen_ids:
-            issues.append(ValidationIssue(filename, f"duplicate id '{req_id}'"))
-        else:
-            seen_ids.add(req_id.lower())
-            valid_ids.add(req_id)
-        if not title:
-            issues.append(
-                ValidationIssue(
-                    filename,
-                    f"'{req_id or 'row ' + str(index)}' needs a non-empty title",
-                )
-            )
-        if status not in STATUS_CHOICES:
-            issues.append(
-                ValidationIssue(
-                    filename,
-                    f"unknown status '{status}' (expected one of: {', '.join(STATUS_CHOICES)})",
-                    "warning",
-                )
-            )
-
-    for child, parent in sorted(parent_links or set()):
-        if child not in valid_ids:
-            issues.append(ValidationIssue(child, f"unknown requirement linked as child of '{parent}'", "warning"))
-        if parent not in valid_ids:
-            issues.append(ValidationIssue(child, f"link to unknown parent '{parent}' will be dropped", "warning"))
-
-    for filename in sorted(protected_files or set()):
-        issues.append(
-            ValidationIssue(
-                filename,
-                "could not be loaded; the file will be preserved unchanged",
-                "warning",
-            )
-        )
-
-    return issues
+    return RequirementSet(
+        requirements=list(rows),
+        parent_links=set(parent_links or set()),
+        protected_files=set(protected_files or set()),
+    ).validate()
 
 
 _validate_rows = validate_rows
 
 
-def _meta_from_row(row: dict, parent_links: set[tuple[str, str]]) -> tuple[str, dict]:
-    values = row["values"]
-    req_id = stringify(values.get("id")).strip()
-    meta = {
-        "id": req_id,
-        "title": stringify(values.get("title")).strip(),
-        "reference": stringify(values.get("reference")).strip(),
-        "status": stringify(values.get("status")).strip() or "Draft",
-        "rationale": stringify(values.get("rationale")).strip(),
-        "parents": sorted(
-            {parent for (child, parent) in parent_links if child == req_id},
-            key=str.lower,
-        ),
-        "notes": stringify(values.get("notes")).strip(),
-    }
-    for key, value in values.items():
-        if key in KNOWN_META_KEYS or key in meta:
-            continue
-        meta[key] = stringify(value).strip()
-    content = yaml.safe_dump(
-        meta,
-        sort_keys=False,
-        allow_unicode=True,
-        default_flow_style=False,
-    )
-    return req_id, content
+def _meta_from_row(
+    row: Requirement | dict, parent_links: set[tuple[str, str]]
+) -> tuple[str, dict]:
+    requirement = as_requirement(row)
+    return requirement.id, requirement.to_metadata(parent_links)
 
 
-def build_write_plan(
+def _compute_write_plan(
     repo_path: str,
-    rows: list[dict],
+    rows: list[Requirement] | list[dict],
     parent_links: set[tuple[str, str]],
     protected_files: set[str] | None = None,
 ) -> WritePlan:
     """Compute every file write and deletion without touching the repository."""
 
     protected = {name.lower() for name in (protected_files or set())}
-    valid_ids = {stringify(row["values"].get("id")).strip() for row in rows}
+    requirements = [as_requirement(row) for row in rows]
+    valid_ids = {requirement.id for requirement in requirements}
     clean_links = {
         (child, parent)
         for (child, parent) in parent_links
@@ -337,14 +270,21 @@ def build_write_plan(
             if existing_id:
                 existing_ids[filename.lower()] = existing_id
 
-    for row in rows:
-        req_id, content = _meta_from_row(row, clean_links)
-        proposed = stringify(row.get("filename")).strip() or requirement_filename(req_id)
+    for requirement in requirements:
+        req_id = requirement.id
+        meta = requirement.to_metadata(clean_links)
+        content = yaml.safe_dump(
+            meta,
+            sort_keys=False,
+            allow_unicode=True,
+            default_flow_style=False,
+        )
+        proposed = stringify(requirement.filename).strip() or requirement_filename(req_id)
         if not is_requirement_filename(proposed):
             proposed = requirement_filename(req_id)
         existing_id = existing_ids.get(proposed.lower())
         if existing_id and existing_id != req_id:
-            raise ValueError(
+            raise ValidationError(
                 f"requirement id in {proposed} cannot be changed from "
                 f"'{existing_id}' to '{req_id}'"
             )
@@ -363,6 +303,17 @@ def build_write_plan(
     return WritePlan(writes=writes, protected_files=set(protected_files or set()))
 
 
+def build_write_plan(
+    repo_path: str,
+    rows: list[Requirement] | list[dict],
+    parent_links: set[tuple[str, str]],
+    protected_files: set[str] | None = None,
+) -> WritePlan:
+    """Public wrapper around the write-plan computation."""
+
+    return _compute_write_plan(repo_path, rows, parent_links, protected_files)
+
+
 _build_requirement_rows = build_write_plan
 _build_write_plan = build_write_plan
 
@@ -375,62 +326,19 @@ def stageable_paths(repo_path: str, paths: list[str]) -> list[str]:
     but the deletion still has to be included in the commit.
     """
 
-    result: list[str] = []
-    for path in sorted({name for name in paths if name}):
-        if os.path.exists(os.path.join(repo_path, path)):
-            result.append(path)
-            continue
-        tracked = run_git(repo_path, "ls-files", "--error-unmatch", "--", path)
-        if tracked.returncode == 0:
-            result.append(path)
-            continue
-        in_head = run_git(repo_path, "cat-file", "-e", f"HEAD:{path}")
-        if in_head.returncode == 0:
-            result.append(path)
-    return result
+    return GitClient(repo_path).stageable_paths(paths)
 
 
 def stage_paths(repo_path: str, paths: list[str]) -> str:
     """Stage only ``paths``; return an error message or an empty string."""
 
-    existing = [
-        path for path in paths if os.path.exists(os.path.join(repo_path, path))
-    ]
-    deleted = [path for path in paths if path not in existing]
-    if existing:
-        added = run_git(repo_path, "add", "-A", "--", *existing)
-        if added.returncode != 0:
-            return git_error(added)
-    if deleted:
-        removed = run_git(repo_path, "add", "-u", "--", *deleted)
-        if removed.returncode != 0:
-            return git_error(removed)
-    return ""
+    return GitClient(repo_path).stage_paths(paths)
 
 
 def commit_paths(repo_path: str, paths: list[str], message: str) -> CommitResult:
     """Stage and commit only ``paths``, leaving other user changes alone."""
 
-    paths = stageable_paths(repo_path, paths)
-    if not paths:
-        return CommitResult(True, "Nothing to commit", False)
-
-    error = stage_paths(repo_path, paths)
-    if error:
-        return CommitResult(False, error)
-
-    quiet = run_git(repo_path, "diff", "--cached", "--quiet", "--", *paths)
-    if quiet.returncode == 0:
-        return CommitResult(True, "No changes to commit", False)
-    if quiet.returncode != 1:
-        return CommitResult(False, git_error(quiet))
-
-    committed = run_git(repo_path, "commit", "-m", message, "--", *paths)
-    if committed.returncode != 0:
-        return CommitResult(False, git_error(committed))
-
-    head = run_git(repo_path, "rev-parse", "--short", "HEAD")
-    return CommitResult(True, "", True, head.stdout.strip() if head.returncode == 0 else "")
+    return GitClient(repo_path).commit(paths, message)
 
 
 _commit_requirement_changes = commit_paths
@@ -497,6 +405,7 @@ class RequirementWriteTransaction:
         self.repo_path = os.path.abspath(repo_path)
         self.plan = plan
         self.paths = plan.paths
+        self._git = GitClient(self.repo_path)
         self.diff = ""
         self.changed = False
         self._tmp_dir: str | None = None
@@ -544,23 +453,18 @@ class RequirementWriteTransaction:
             if os.path.isfile(target):
                 os.remove(target)
 
-        self._stageable_paths = stageable_paths(self.repo_path, self.paths)
+        self._stageable_paths = self._git.stageable_paths(self.paths)
         if self._stageable_paths:
-            error = stage_paths(self.repo_path, self._stageable_paths)
+            error = self._git.stage_paths(self._stageable_paths)
             if error:
-                raise RuntimeError(error)
+                raise RepositoryError(error)
             self._staged = True
-            quiet = run_git(
-                self.repo_path, "diff", "--cached", "--quiet", "--", *self._stageable_paths
-            )
-            if quiet.returncode == 1:
+            changed, diff_text, diff_error = self._git.diff_cached(self._stageable_paths)
+            if diff_error:
+                raise RepositoryError(diff_error)
+            if changed:
                 self.changed = True
-                diff = run_git(
-                    self.repo_path, "diff", "--cached", "--", *self._stageable_paths
-                )
-                self.diff = diff.stdout if diff.returncode == 0 else ""
-            elif quiet.returncode != 0:
-                raise RuntimeError(git_error(quiet))
+                self.diff = diff_text
 
     def commit(self, message: str = "Update requirements from pyreqs") -> CommitResult:
         if self._committed:
@@ -587,7 +491,7 @@ class RequirementWriteTransaction:
             elif not self._original_exists.get(filename, False) and os.path.isfile(target):
                 os.remove(target)
         if self._staged and self._stageable_paths:
-            run_git(self.repo_path, "reset", "-q", "--", *self._stageable_paths)
+            self._git.reset_paths(self._stageable_paths)
         self._rollback_flag = True
 
     def _rolled_back(self) -> bool:
@@ -613,14 +517,7 @@ class RequirementWriteTransaction:
 def commit_paths_from_staged(repo_path: str, paths: list[str], message: str) -> CommitResult:
     """Commit paths that are already staged, without re-staging anything."""
 
-    paths = stageable_paths(repo_path, paths)
-    if not paths:
-        return CommitResult(True, "No changes to commit", False)
-    committed = run_git(repo_path, "commit", "-m", message, "--", *paths)
-    if committed.returncode != 0:
-        return CommitResult(False, git_error(committed))
-    head = run_git(repo_path, "rev-parse", "--short", "HEAD")
-    return CommitResult(True, "", True, head.stdout.strip() if head.returncode == 0 else "")
+    return GitClient(repo_path).commit_staged(paths, message)
 
 
 def initialize_repository(
@@ -639,7 +536,8 @@ def initialize_repository(
         with open(readme, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(
                 "# Requirements\n\n"
-                "Each requirement is stored as a `REQ_*.yaml` file in this repository.\n"
+                "Each requirement is stored as a `REQ-*.yaml` file in this "
+                "repository.\n"
             )
 
         initial_paths = ["README.md"]
@@ -680,6 +578,81 @@ def initialize_repository(
 _initialize_repository = initialize_repository
 
 
+class RequirementsRepository:
+    """Object-oriented facade over a pyreqs git repository.
+
+    It owns the repository path and a :class:`GitClient`, and exposes loading,
+    saving and title-page operations.  Module-level functions remain available
+    and are implemented in terms of the same primitives for compatibility.
+    """
+
+    def __init__(self, path: str):
+        self.path = os.path.abspath(path)
+        self.git = GitClient(self.path)
+
+    # -- discovery -----------------------------------------------------
+    def is_repository(self) -> bool:
+        return self.git.is_repository()
+
+    def load_rows(self) -> RequirementLoadResult:
+        return load_requirement_rows(self.path)
+
+    def load(self) -> RequirementSet:
+        return RequirementSet.from_load_result(self.load_rows())
+
+    # -- saving --------------------------------------------------------
+    def prepare_save(
+        self,
+        document: RequirementSet | RequirementLoadResult,
+        message: str = "Update requirements from pyreqs",
+    ) -> RequirementWriteTransaction:
+        if isinstance(document, RequirementLoadResult):
+            plan = build_write_plan(
+                self.path,
+                document.rows,
+                document.parent_links,
+                document.protected_files,
+            )
+        else:
+            plan = document.write_plan(self.path)
+        return RequirementWriteTransaction(self.path, plan)
+
+    def save(
+        self,
+        document: RequirementSet | RequirementLoadResult,
+        message: str = "Update requirements from pyreqs",
+    ) -> CommitResult:
+        transaction = self.prepare_save(document, message)
+        try:
+            result = transaction.commit(message)
+            if not result.ok:
+                transaction.rollback()
+            return result
+        except Exception:
+            transaction.rollback()
+            raise
+        finally:
+            transaction.close()
+
+    # -- title page ----------------------------------------------------
+    def load_title_page(self) -> dict:
+        from .pdf_title import load_title_metadata
+
+        return load_title_metadata(self.path)
+
+    def save_title_page(
+        self, metadata: dict | None, message: str = "Update title page metadata"
+    ) -> CommitResult:
+        return save_title_metadata(self.path, metadata, message)
+
+    # -- lifecycle -----------------------------------------------------
+    def initialize(self, title_metadata: dict | None = None) -> CommitResult:
+        return initialize_repository(self.path, title_metadata=title_metadata)
+
+    def diff(self) -> str:
+        return self.git.diff_requirements()
+
+
 def is_git_repository(path: str) -> bool:
     return (
         os.path.isdir(path)
@@ -709,7 +682,7 @@ def write_text_atomic(path: str, content: str) -> None:
 def requirements_diff(repo_path: str) -> str:
     """Return a diff of all requirement files (used by the CLI)."""
 
-    result = run_git(repo_path, "diff", "HEAD", "--", "REQ_*.yaml")
+    result = run_git(repo_path, "diff", "HEAD", "--", "REQ-*.yaml", "REQ_*.yaml")
     return result.stdout if result.returncode == 0 else ""
 
 

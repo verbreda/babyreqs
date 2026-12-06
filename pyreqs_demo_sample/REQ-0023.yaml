@@ -1,0 +1,11 @@
+id: REQ-0023
+title: Power & Redundancy
+reference: IEC 62368-1
+status: Active
+rationale: Ensures continuous operation during a single power supply failure or hot-swap
+  event.
+parents:
+- REQ-0006
+notes: Dual hot-swappable load-sharing PSUs with automatic failover and per-PSU health
+  monitoring.
+owner: Hardware Engineering

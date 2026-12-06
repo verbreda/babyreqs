@@ -1,0 +1,11 @@
+id: REQ-0009
+title: Link Aggregation (IEEE 802.1AX)
+reference: IEEE 802.1AX-2020
+status: Active
+rationale: Increases uplink bandwidth and resiliency by bundling multiple physical
+  links into a single logical link.
+parents:
+- REQ-0002
+notes: Supports static and LACP (802.3ad) aggregation with configurable hashing and
+  failover.
+owner: Layer 2 Firmware

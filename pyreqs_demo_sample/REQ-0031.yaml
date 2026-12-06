@@ -1,0 +1,10 @@
+id: REQ-0031
+title: LACP Negotiation & Failover
+reference: IEEE 802.1AX-2020, Clause 5
+status: Active
+rationale: Dynamically negotiates member links and removes failed links from the aggregate.
+parents:
+- REQ-0009
+notes: Supports active and passive LACP modes with a failover time $< 200\,\text{ms}$
+  for member loss.
+owner: Layer 2 Firmware

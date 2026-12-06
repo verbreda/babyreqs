@@ -1,0 +1,10 @@
+id: REQ-0042
+title: MTU & Fragmentation Behaviour
+reference: RFC 1812 Section 4.2
+status: Active
+rationale: Ensures correct forwarding when a datagram exceeds the egress link MTU.
+parents:
+- REQ-0014
+notes: Default MTU is 1500 bytes (jumbo up to 9216). The DF bit is honoured; otherwise
+  packets are fragmented.
+owner: Layer 3 Firmware

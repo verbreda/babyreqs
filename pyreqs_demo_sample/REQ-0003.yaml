@@ -1,0 +1,11 @@
+id: REQ-0003
+title: '**RFC 1812 IPv4 Routing Subsystem**'
+reference: RFC 1812, RFC 791
+status: Active
+rationale: Provides standards-conformant IPv4 forwarding, control-plane routing and
+  error reporting as required for an IP router.
+parents:
+- REQ-0001
+notes: Implements the mandatory router behaviours of RFC 1812 including forwarding,
+  fragmentation, ICMP generation and security filtering.
+owner: Layer 3 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0010
+title: MAC Learning & Forwarding Database
+reference: IEEE 802.1Q-2022, Clause 8.7
+status: Active
+rationale: Learns source MAC addresses to forward unicast frames only toward the correct
+  egress port.
+parents:
+- REQ-0002
+notes: Maintains a per-VLAN forwarding database with configurable aging and flooding
+  controls.
+owner: Layer 2 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0028
+title: RSTP Convergence & Topology Change
+reference: IEEE 802.1Q-2022, Clause 13
+status: Active
+rationale: Minimizes service disruption by reconverging the spanning tree rapidly
+  after a topology change.
+parents:
+- REQ-0008
+notes: Target reconvergence is $< 1\,\text{s}$ for a single link failure using RSTP
+  proposal/agreement.
+owner: Layer 2 Firmware

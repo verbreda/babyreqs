@@ -1,0 +1,10 @@
+id: REQ-0051
+title: YANG Model Coverage
+reference: RFC 7950, RFC 8342
+status: In Review
+rationale: Provides a complete, standard data model for configuration and state.
+parents:
+- REQ-0018
+notes: Covers interfaces, VLAN, bridge, routing, ACL and system modules; NMDA datastores
+  are supported.
+owner: Management Plane

@@ -1,0 +1,11 @@
+id: REQ-0018
+title: NETCONF/YANG & REST API
+reference: RFC 6241, RFC 7950, RFC 8040
+status: In Review
+rationale: Enables model-driven, transactional configuration and integration with
+  network orchestration systems.
+parents:
+- REQ-0004
+notes: Exposes YANG-modelled configuration through NETCONF over SSH and a RESTCONF/HTTPS
+  API.
+owner: Management Plane

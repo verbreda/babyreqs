@@ -1,0 +1,11 @@
+id: REQ-0013
+title: ICMP Processing
+reference: RFC 792, RFC 1812 Section 4.3
+status: Active
+rationale: Reports forwarding errors and reachability information to originating hosts
+  as required by RFC 1812.
+parents:
+- REQ-0003
+notes: Generates and rate-limits ICMP errors while responding to echo requests destined
+  to local addresses.
+owner: Layer 3 Firmware

@@ -1,0 +1,11 @@
+id: REQ-0017
+title: Syslog & Event Logging
+reference: RFC 5424, RFC 5426
+status: Active
+rationale: Captures operational and security events for auditing, troubleshooting
+  and correlation.
+parents:
+- REQ-0004
+notes: Supports local buffering and remote syslog over UDP, TCP and TLS with severity
+  filtering.
+owner: Management Plane

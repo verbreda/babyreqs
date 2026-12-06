@@ -1,0 +1,11 @@
+id: REQ-0053
+title: ACL Capacity & Match Fields
+reference: RFC 1812 Section 5.3
+status: Active
+rationale: Provides sufficient programmable match capacity without degrading forwarding
+  performance.
+parents:
+- REQ-0020
+notes: Supports $\ge 4{,}000$ rules matching on source/destination IP, protocol, L4
+  ports, VLAN and DSCP.
+owner: Security Engineering

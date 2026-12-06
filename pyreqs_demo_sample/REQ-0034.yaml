@@ -1,0 +1,10 @@
+id: REQ-0034
+title: Unknown Unicast Flooding Control
+reference: IEEE 802.1Q-2022, Clause 8.7
+status: Active
+rationale: Limits broadcast/multicast/unknown-unicast flooding to protect link bandwidth.
+parents:
+- REQ-0010
+notes: Per-port storm control with configurable thresholds; unknown unicast flooding
+  can be disabled per VLAN.
+owner: Layer 2 Firmware

@@ -1,0 +1,10 @@
+id: REQ-0012
+title: ARP & Neighbor Resolution
+reference: RFC 826, RFC 5227
+status: Active
+rationale: Resolves IPv4 next-hop addresses to link-layer MAC addresses for frame
+  encapsulation.
+parents:
+- REQ-0003
+notes: Maintains a per-interface ARP cache and supports gratuitous and proxy ARP behaviours.
+owner: Layer 3 Firmware

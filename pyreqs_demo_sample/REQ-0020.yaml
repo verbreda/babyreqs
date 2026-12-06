@@ -1,0 +1,11 @@
+id: REQ-0020
+title: ACLs & Packet Filtering
+reference: RFC 2827, RFC 1812 Section 5.3
+status: Active
+rationale: Enforces traffic policy and blocks spoofed or unauthorized flows at ingress
+  and egress.
+parents:
+- REQ-0005
+notes: Applies stateless and stateful ACLs using L2-L4 match fields with hardware-accelerated
+  enforcement.
+owner: Security Engineering
