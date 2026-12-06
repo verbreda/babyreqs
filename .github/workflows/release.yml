@@ -53,6 +53,7 @@ jobs:
     needs: build-dist
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    continue-on-error: true
     environment:
       name: pypi
       url: https://pypi.org/p/babyreqs
