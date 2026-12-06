@@ -96,8 +96,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python -m pip install --upgrade pip
+          # wxPython publishes no manylinux wheels, so use the prebuilt
+          # Ubuntu 24.04 (GTK3) wheel hosted by the wxPython project instead
+          # of compiling wxWidgets from source.
           python -m pip install \
-            --extra-index-url https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 \
+            --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 \
             "wxPython==4.2.2"
       - name: Install application dependencies
         run: |
