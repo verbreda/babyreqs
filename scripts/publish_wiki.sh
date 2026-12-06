@@ -14,7 +14,7 @@
 set -euo pipefail
 
 OWNER_REPO="${WIKI_REPO:-verbreda/babyreqs}"
-WIKI_URL="https://github.com/${OWNER_REPO}.wiki.git"
+WIKI_URL="${WIKI_URL:-https://github.com/${OWNER_REPO}.wiki.git}"
 MESSAGE="${1:-Update wiki from docs/wiki}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="${ROOT}/docs/wiki"
