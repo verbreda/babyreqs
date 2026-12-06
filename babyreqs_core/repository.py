@@ -537,7 +537,11 @@ def initialize_repository(
             handle.write(
                 "# Requirements\n\n"
                 "Each requirement is stored as a `REQ-*.yaml` file in this "
-                "repository.\n"
+                "repository, named after its `id`.\n\n"
+                "- `title.yaml` supplies title-page fields for PDF exports.\n"
+                "- `git log` records every saved change.\n"
+                "- Open this directory with `babyreqs` (GUI) or validate it with\n"
+                "  `babyreqs-cli validate .`.\n"
             )
 
         initial_paths = ["README.md"]

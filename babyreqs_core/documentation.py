@@ -4,12 +4,15 @@ DOCUMENTATION = """# babyreqs Documentation
 
 ## Overview
 babyreqs is a graphical editor for requirements stored as YAML files in a
-git repository. Each requirement is one `REQ-*.yaml` file (the legacy
-`REQ_*.yaml` form is also accepted). Files that do not match are ignored, so
-`README.md` and other notes are safe to keep alongside requirements.
+git repository. Each requirement is one `REQ-*.yaml` file named after its id
+(the legacy `REQ_*.yaml` form is also accepted). Files that do not match are
+ignored, so `README.md` and other notes are safe to keep alongside
+requirements. Saving validates the changes, writes the affected files
+atomically and commits them; the repository history is the audit trail.
 
 A headless `babyreqs-cli` command is also available for validation, listing and
-exporting repositories without starting the GUI.
+exporting repositories without starting the GUI. See the project README for
+installation options, including prebuilt bundles.
 
 ## Repository file format
 Each requirement file is a YAML mapping with requirement fields.
@@ -27,16 +30,23 @@ notes: |
 ```
 
 Parent links are written into each child requirement's `parents` list. Child
-links are derived automatically and are not duplicated in the files. Custom
-columns are stored as additional top-level keys.
+links are derived automatically and are not duplicated in the files, so
+`parents` and `children` are read-only grid columns. Custom columns are stored
+as additional top-level keys; any key that is not a base field becomes a custom
+column the next time the repository is loaded.
+
+Requirement ids are immutable. They are never renamed or removed, and their
+file name always matches the id.
 
 ## Opening or creating repositories
 - **Open Repository...** selects an existing git repository directory.
-- **New Empty Repository...** creates and initializes a new repository with a
-  `README.md` file.
+- **Create New Repository...** creates and initializes a new repository with a
+  `README.md` file and an example `title.yaml`.
 - **Create Demo Requirements Repository...** generates a sample repo that
   demonstrates hierarchy, statuses, Markdown, math, PlantUML, custom columns
   and a PDF title page from `title.yaml`.
+- The window title shows the current repository; switching repositories
+  prompts to save or discard pending changes.
 
 ## Editing requirements
 - The grid edits `reference`, `status`, and custom columns directly.
@@ -113,6 +123,14 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 - **Edit Title Page...** edits the title, subtitle and additional fields in
   the dialog, then saves and commits `title.yaml`. Clearing every field removes
   the title file.
+
+## Help menu
+- **Documentation...** (`F1`) opens this page.
+- **PlantUML Renderer Status...** reports which local renderer was detected and
+  how to configure one if none was found.
+- **About babyreqs...** shows the release version, Python version and wxPython
+  version. The version comes from the installed package, so it matches the
+  published release.
 
 ## Keyboard shortcuts
 - `Ctrl+O` - Open repository

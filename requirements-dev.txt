@@ -1,3 +1,6 @@
+# Everything needed to run, test and package the application.
 -r requirements.txt
-pytest>=7.0
+wxPython>=4.2
 matplotlib>=3.7
+pytest>=7.0
+pyinstaller>=6.0

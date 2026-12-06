@@ -1,5 +1,8 @@
+# Runtime dependency for the headless CLI and the core library.
 PyYAML>=6.0
-wxPython>=4.2
 
-# Optional, for rendered math and PlantUML diagrams inside PDF exports:
-# matplotlib>=3.7
+# The desktop editor is an optional extra and is not installed from this file:
+#   pip install -e ".[gui]"
+#
+# Optional math rendering for notes and PDF exports:
+#   pip install -e ".[math]"
