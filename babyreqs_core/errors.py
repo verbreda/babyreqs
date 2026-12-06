@@ -1,23 +1,23 @@
-"""Exception hierarchy for pyreqs.
+"""Exception hierarchy for babyreqs.
 
 The concrete classes also inherit from the standard exceptions that the older
 functional API raised (``ValueError``/``RuntimeError``) so existing callers can
 keep catching the broad built-in types while new code can catch the specific
-pyreqs error.
+babyreqs error.
 """
 
 from __future__ import annotations
 
 
-class PyreqsError(Exception):
-    """Base class for all pyreqs-specific failures."""
+class BabyreqsError(Exception):
+    """Base class for all babyreqs-specific failures."""
 
 
-class ValidationError(PyreqsError, ValueError):
+class ValidationError(BabyreqsError, ValueError):
     """A requirement value or repository change failed validation."""
 
 
-class RepositoryError(PyreqsError, RuntimeError):
+class RepositoryError(BabyreqsError, RuntimeError):
     """A repository operation could not be completed."""
 
 

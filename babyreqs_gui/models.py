@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from pyreqs_core import (
+from babyreqs_core import (
     BASE_COLUMNS,
     STATUS_CHOICES,
     VIRTUAL_COLUMNS,

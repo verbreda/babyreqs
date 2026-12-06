@@ -3,19 +3,19 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pyreqs"
+name = "babyreqs"
 version = "0.2.0"
 description = "Git-backed YAML requirements editor with Markdown, math and PlantUML support"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "pyreqs contributors" }]
+authors = [{ name = "babyreqs contributors" }]
 dependencies = [
     "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
-# Install the desktop editor with: pip install "pyreqs[gui]"
+# Install the desktop editor with: pip install "babyreqs[gui]"
 gui = ["wxPython>=4.2"]
 # Rendered math in notes/PDF (optional).
 math = ["matplotlib>=3.7"]
@@ -27,11 +27,11 @@ all = ["wxPython>=4.2", "matplotlib>=3.7"]
 cli = ["PyYAML>=6.0"]
 
 [project.scripts]
-pyreqs = "pyreqs:main"
-pyreqs-cli = "pyreqs_cli:main"
+babyreqs = "babyreqs:main"
+babyreqs-cli = "babyreqs_cli:main"
 
 [tool.setuptools]
-py-modules = ["pyreqs", "pyreqs_cli"]
+py-modules = ["babyreqs", "babyreqs_cli"]
 
 [tool.setuptools.packages.find]
-include = ["pyreqs_core*", "pyreqs_gui*"]
+include = ["babyreqs_core*", "babyreqs_gui*"]

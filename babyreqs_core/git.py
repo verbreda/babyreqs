@@ -1,8 +1,8 @@
 """Git command service used by the repository layer.
 
-``GitClient`` wraps the handful of git invocations pyreqs needs so callers do
+``GitClient`` wraps the handful of git invocations babyreqs needs so callers do
 not have to thread ``repo_path`` through every function.  The module-level
-``pyreqs_core.repository`` helpers delegate here to keep their historical API.
+``babyreqs_core.repository`` helpers delegate here to keep their historical API.
 """
 
 from __future__ import annotations

@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/pyreqs
+      url: https://pypi.org/p/babyreqs
     permissions:
       # Switch to `id-token: write` and remove the password below to use PyPI
       # Trusted Publishing (https://docs.pypi.org/trusted-publishers/).
@@ -74,11 +74,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: pyreqs-linux
+            artifact: babyreqs-linux
           - os: windows-latest
-            artifact: pyreqs-windows
+            artifact: babyreqs-windows
           - os: macos-latest
-            artifact: pyreqs-macos
+            artifact: babyreqs-macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -90,23 +90,23 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install ".[gui,math]" pyinstaller
       - name: Build standalone bundle
-        run: pyinstaller --noconfirm pyreqs.spec
+        run: pyinstaller --noconfirm babyreqs.spec
       - name: Archive (Linux)
         if: runner.os == 'Linux'
-        run: tar -czf pyreqs-linux.tar.gz -C dist pyreqs
+        run: tar -czf babyreqs-linux.tar.gz -C dist babyreqs
       - name: Archive (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/pyreqs -DestinationPath pyreqs-windows.zip
+        run: Compress-Archive -Path dist/babyreqs -DestinationPath babyreqs-windows.zip
       - name: Archive (macOS)
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc --keepParent dist/pyreqs.app pyreqs-macos.zip
+        run: ditto -c -k --sequesterRsrc --keepParent dist/babyreqs.app babyreqs-macos.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: |
-            pyreqs-*.tar.gz
-            pyreqs-*.zip
+            babyreqs-*.tar.gz
+            babyreqs-*.zip
           if-no-files-found: error
 
   release:

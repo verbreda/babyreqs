@@ -1,4 +1,4 @@
-"""Dependency-light core for pyreqs (GUI-independent)."""
+"""Dependency-light core for babyreqs (GUI-independent)."""
 
 import warnings
 
@@ -28,7 +28,7 @@ from .common import (
     stringify,
 )
 from .documentation import DOCUMENTATION
-from .errors import CommitError, PyreqsError, RepositoryError, ValidationError
+from .errors import CommitError, BabyreqsError, RepositoryError, ValidationError
 from .version import APP_NAME, DESCRIPTION, VERSION, __version__
 from .git import GitClient
 from .markdown import (
@@ -145,7 +145,7 @@ def __getattr__(name: str):
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     warnings.warn(
-        f"pyreqs_core.{name} is deprecated; use pyreqs_core.{target} instead",
+        f"babyreqs_core.{name} is deprecated; use babyreqs_core.{target} instead",
         DeprecationWarning,
         stacklevel=2,
     )

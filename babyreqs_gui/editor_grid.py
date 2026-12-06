@@ -6,7 +6,7 @@ import re
 
 import wx
 
-from pyreqs_core import STATUS_CHOICES, Status
+from babyreqs_core import STATUS_CHOICES, Status
 
 from .constants import HIERARCHY_FILTERS
 

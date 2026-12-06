@@ -1,16 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build spec for the pyreqs desktop application.
+"""PyInstaller build spec for the babyreqs desktop application.
 
 Build a self-contained, Python-free bundle with::
 
     pip install ".[gui,math]" pyinstaller
-    pyinstaller --noconfirm pyreqs.spec
+    pyinstaller --noconfirm babyreqs.spec
 
 Output (in ``dist/``):
 
-* Windows: ``pyreqs/pyreqs.exe``
-* macOS:   ``pyreqs.app``
-* Linux:   ``pyreqs/pyreqs``
+* Windows: ``babyreqs/babyreqs.exe``
+* macOS:   ``babyreqs.app``
+* Linux:   ``babyreqs/babyreqs``
 
 The GUI toolkit (wxPython) is collected in full because it relies on data files
 and dynamically imported submodules that static analysis alone will miss.
@@ -24,7 +24,7 @@ from PyInstaller.utils.hooks import collect_all
 wx_datas, wx_binaries, wx_hiddenimports = collect_all("wx")
 
 a = Analysis(
-    ["pyreqs.py"],
+    ["babyreqs.py"],
     pathex=[],
     binaries=wx_binaries,
     datas=wx_datas,
@@ -52,7 +52,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="pyreqs",
+    name="babyreqs",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -72,14 +72,14 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="pyreqs",
+    name="babyreqs",
 )
 
 # A macOS ``.app`` bundle is only meaningful (and only accepted) on macOS.
 if sys.platform == "darwin":
     app = BUNDLE(
         coll,
-        name="pyreqs.app",
+        name="babyreqs.app",
         icon=None,
-        bundle_identifier="org.pyreqs.editor",
+        bundle_identifier="org.babyreqs.editor",
     )

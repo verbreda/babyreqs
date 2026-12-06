@@ -1,7 +1,7 @@
 """wxPython view for the requirement grid.
 
 The view owns the ``wx.grid.Grid`` widget and the pure rendering mechanics;
-filtering decisions live in :mod:`pyreqs_gui.models`.
+filtering decisions live in :mod:`babyreqs_gui.models`.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import wx
 import wx.grid as gridlib
 
-from pyreqs_core import ColumnKind, Status, column_spec, status_colour_spec
+from babyreqs_core import ColumnKind, Status, column_spec, status_colour_spec
 
 from .renderers import (
     MarkdownGridCellRenderer,

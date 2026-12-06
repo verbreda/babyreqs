@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""pyreqs graphical requirements editor.
+"""babyreqs graphical requirements editor.
 
-The GUI depends on wxPython; headless commands should use ``pyreqs_cli`` and
-the ``pyreqs_core`` package instead.
+The GUI depends on wxPython; headless commands should use ``babyreqs_cli`` and
+the ``babyreqs_core`` package instead.
 
-The window implementation lives in the :mod:`pyreqs_gui` package.  This module
+The window implementation lives in the :mod:`babyreqs_gui` package.  This module
 keeps the dependency check and the command-line entry point.
 """
 
@@ -24,7 +24,7 @@ def _runtime_check() -> None:
     if sys.version_info < MIN_PYTHON:
         current = ".".join(str(part) for part in sys.version_info[:3])
         required = ".".join(str(part) for part in MIN_PYTHON)
-        sys.stderr.write(f"pyreqs requires Python {required}+ (found {current}).\n")
+        sys.stderr.write(f"babyreqs requires Python {required}+ (found {current}).\n")
         raise SystemExit(1)
 
     missing = []
@@ -36,19 +36,19 @@ def _runtime_check() -> None:
 
     if missing:
         sys.stderr.write(
-            "pyreqs is missing required Python dependencies:\n"
+            "babyreqs is missing required Python dependencies:\n"
             + "\n".join(missing)
             + "\n\nThe graphical editor is an optional extra. Install it with:\n"
-            + "  pip install \"pyreqs[gui]\"\n"
+            + "  pip install \"babyreqs[gui]\"\n"
             + "\nFor the headless CLI alone:\n"
-            + "  pip install pyreqs\n"
+            + "  pip install babyreqs\n"
         )
         raise SystemExit(1)
 
     import shutil
 
     if shutil.which("git") is None:
-        sys.stderr.write("pyreqs requires git to be installed and available on PATH.\n")
+        sys.stderr.write("babyreqs requires git to be installed and available on PATH.\n")
         raise SystemExit(1)
 
 
@@ -56,7 +56,7 @@ _runtime_check()
 
 import wx
 
-from pyreqs_gui import RequirementsEditor
+from babyreqs_gui import RequirementsEditor
 
 
 def main(argv: list[str] | None = None) -> int:

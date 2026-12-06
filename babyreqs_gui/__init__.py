@@ -1,4 +1,4 @@
-"""wxPython graphical user interface for pyreqs."""
+"""wxPython graphical user interface for babyreqs."""
 
 from __future__ import annotations
 

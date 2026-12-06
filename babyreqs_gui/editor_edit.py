@@ -6,7 +6,7 @@ import re
 
 import wx
 
-from pyreqs_core import Requirement, requirement_filename
+from babyreqs_core import Requirement, requirement_filename
 
 from .dialogs import MultiLineTextDialog, RelationEditorDialog
 

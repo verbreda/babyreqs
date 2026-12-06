@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import yaml
 
-from pyreqs_core import (
+from babyreqs_core import (
     DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
     CommitResult,
@@ -276,7 +276,7 @@ class RepositoryTests(unittest.TestCase):
         title_path.write_text("title: Original\n", encoding="utf-8")
 
         with patch(
-            "pyreqs_core.repository.commit_paths_from_staged",
+            "babyreqs_core.repository.commit_paths_from_staged",
             return_value=CommitResult(False, "commit failed"),
         ):
             result = save_title_metadata(str(self.repo), {"title": "Changed"})
@@ -287,7 +287,7 @@ class RepositoryTests(unittest.TestCase):
     def test_initialize_repository_removes_partial_directory_on_failure(self):
         target = self.base / "broken-repo"
         with patch(
-            "pyreqs_core.repository.commit_paths",
+            "babyreqs_core.repository.commit_paths",
             return_value=CommitResult(False, "commit failed"),
         ):
             result = _initialize_repository(str(target))
@@ -296,12 +296,12 @@ class RepositoryTests(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_cli_list_rejects_non_git_directory(self):
-        import pyreqs_cli
+        import babyreqs_cli
 
         missing = self.base / "missing"
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = pyreqs_cli.main(["list", str(missing)])
+            code = babyreqs_cli.main(["list", str(missing)])
         self.assertEqual(code, 2)
         self.assertIn("not a git repository", stderr.getvalue())
 
@@ -547,7 +547,7 @@ class CliTests(unittest.TestCase):
                 repo / "REQ_001.yaml",
                 {"id": "REQ-001", "title": "CLI item", "status": "Active"},
             )
-            cli = ROOT / "pyreqs_cli.py"
+            cli = ROOT / "babyreqs_cli.py"
 
             validate = subprocess.run(
                 [sys.executable, str(cli), "validate", str(repo)],

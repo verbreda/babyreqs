@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless commands for pyreqs.
+"""Headless commands for babyreqs.
 
 Unlike the GUI, this module never imports wxPython, so it works on servers and
 in CI environments.
@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-from pyreqs_core import (
+from babyreqs_core import (
     BASE_COLUMNS,
     VIRTUAL_COLUMNS,
     RequirementSet,
@@ -140,7 +140,7 @@ def cmd_plantuml_status(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pyreqs-cli", description="Headless pyreqs commands")
+    parser = argparse.ArgumentParser(prog="babyreqs-cli", description="Headless babyreqs commands")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     validate = subparsers.add_parser("validate", help="Check YAML files for errors")

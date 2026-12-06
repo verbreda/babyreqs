@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import wx
 
-from pyreqs_core import status_colour_spec
+from babyreqs_core import status_colour_spec
 
 from .renderers import _as_wx_colour
 

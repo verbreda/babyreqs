@@ -1,4 +1,4 @@
-"""Repository, YAML and git operations for pyreqs.
+"""Repository, YAML and git operations for babyreqs.
 
 All filesystem changes made here are explicit and reversible.  In particular,
 save operations never delete files that could not be loaded, and git commits
@@ -425,8 +425,8 @@ class RequirementWriteTransaction:
             raise
 
     def _prepare(self) -> None:
-        self._tmp_dir = tempfile.mkdtemp(prefix=".pyreqs-write-", dir=self.repo_path)
-        self._backup_dir = tempfile.mkdtemp(prefix=".pyreqs-backup-", dir=self.repo_path)
+        self._tmp_dir = tempfile.mkdtemp(prefix=".babyreqs-write-", dir=self.repo_path)
+        self._backup_dir = tempfile.mkdtemp(prefix=".babyreqs-backup-", dir=self.repo_path)
 
         for index, (filename, content) in enumerate(self.plan.writes.items()):
             temp_name = f"write_{index}.yaml"
@@ -466,7 +466,7 @@ class RequirementWriteTransaction:
                 self.changed = True
                 self.diff = diff_text
 
-    def commit(self, message: str = "Update requirements from pyreqs") -> CommitResult:
+    def commit(self, message: str = "Update requirements from babyreqs") -> CommitResult:
         if self._committed:
             return CommitResult(False, "Transaction was already committed")
         if not self._applied:
@@ -579,7 +579,7 @@ _initialize_repository = initialize_repository
 
 
 class RequirementsRepository:
-    """Object-oriented facade over a pyreqs git repository.
+    """Object-oriented facade over a babyreqs git repository.
 
     It owns the repository path and a :class:`GitClient`, and exposes loading,
     saving and title-page operations.  Module-level functions remain available
@@ -604,7 +604,7 @@ class RequirementsRepository:
     def prepare_save(
         self,
         document: RequirementSet | RequirementLoadResult,
-        message: str = "Update requirements from pyreqs",
+        message: str = "Update requirements from babyreqs",
     ) -> RequirementWriteTransaction:
         if isinstance(document, RequirementLoadResult):
             plan = build_write_plan(
@@ -620,7 +620,7 @@ class RequirementsRepository:
     def save(
         self,
         document: RequirementSet | RequirementLoadResult,
-        message: str = "Update requirements from pyreqs",
+        message: str = "Update requirements from babyreqs",
     ) -> CommitResult:
         transaction = self.prepare_save(document, message)
         try:
@@ -668,7 +668,7 @@ def write_text_atomic(path: str, content: str) -> None:
 
     directory = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(directory, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix=".pyreqs-", dir=directory)
+    fd, temp_path = tempfile.mkstemp(prefix=".babyreqs-", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)

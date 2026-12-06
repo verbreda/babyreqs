@@ -8,7 +8,7 @@ import wx
 import wx.grid as gridlib
 import wx.html
 
-from pyreqs_core import markdown_to_plain, render_markdown_html
+from babyreqs_core import markdown_to_plain, render_markdown_html
 
 
 def _as_wx_colour(hex_value: str) -> wx.Colour:

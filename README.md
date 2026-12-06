@@ -1,4 +1,4 @@
-# pyreqs
+# babyreqs
 
 A graphical editor for requirements stored as one `REQ-*.yaml` file per
 requirement in a git repository. It also ships a headless CLI for validation
@@ -23,7 +23,7 @@ Python 3.9+ and git are required.
 ### Prebuilt bundles (easiest for end users)
 
 Download the archive for your platform from the repository's **Releases** page,
-extract it, and run `pyreqs`. The bundles include Python, wxPython and
+extract it, and run `babyreqs`. The bundles include Python, wxPython and
 matplotlib, so no Python installation is needed. `git` is still required at
 runtime because repositories are git-backed.
 
@@ -33,16 +33,16 @@ The desktop editor is an optional extra because wxPython is large and may need
 to compile on some Linux configurations:
 
 ```bash
-pip install "pyreqs[gui]"   # desktop editor + CLI
+pip install "babyreqs[gui]"   # desktop editor + CLI
 # or, in an isolated environment:
-pipx install "pyreqs[gui]"
+pipx install "babyreqs[gui]"
 ```
 
 For the headless CLI only (no wxPython download):
 
 ```bash
-pip install pyreqs
-pyreqs-cli --help
+pip install babyreqs
+babyreqs-cli --help
 ```
 
 From a checkout, install everything for development:
@@ -54,13 +54,13 @@ pip install -e ".[gui,math,dev]"
 Optional extras:
 
 ```bash
-pip install "pyreqs[math]"   # rendered math images (matplotlib)
-pip install "pyreqs[all]"    # gui + math
+pip install "babyreqs[math]"   # rendered math images (matplotlib)
+pip install "babyreqs[all]"    # gui + math
 ```
 
 ### PlantUML (local rendering only)
 
-pyreqs never sends diagram text to a remote server. Use one of:
+babyreqs never sends diagram text to a remote server. Use one of:
 
 ```bash
 # Option 1: plantuml on PATH
@@ -68,30 +68,30 @@ pyreqs never sends diagram text to a remote server. Use one of:
 # macOS:         brew install plantuml
 
 # Option 2: a plantuml.jar with Java
-export PYREQS_PLANTUML_JAR=/path/to/plantuml.jar
+export BABYREQS_PLANTUML_JAR=/path/to/plantuml.jar
 ```
 
-Check the setup with `python pyreqs.py` → **Help > PlantUML Renderer Status**,
-or `pyreqs-cli plantuml-status`.
+Check the setup with `python babyreqs.py` → **Help > PlantUML Renderer Status**,
+or `babyreqs-cli plantuml-status`.
 
 ## Usage
 
 ### GUI
 
 ```bash
-python pyreqs.py [path/to/repository]
+python babyreqs.py [path/to/repository]
 # after pip install -e .:
-pyreqs [path/to/repository]
+babyreqs [path/to/repository]
 ```
 
 ### CLI
 
 ```bash
-pyreqs-cli validate path/to/repository [--strict]
-pyreqs-cli list path/to/repository [--status Active] [--json]
-pyreqs-cli export path/to/repository --csv out.csv --pdf out.pdf --json out.json
-pyreqs-cli init path/to/new-repository
-pyreqs-cli plantuml-status
+babyreqs-cli validate path/to/repository [--strict]
+babyreqs-cli list path/to/repository [--status Active] [--json]
+babyreqs-cli export path/to/repository --csv out.csv --pdf out.pdf --json out.json
+babyreqs-cli init path/to/new-repository
+babyreqs-cli plantuml-status
 ```
 
 The CLI does not import wxPython and is suitable for CI.
@@ -137,7 +137,7 @@ python -m build
 Build a standalone desktop bundle (run on the target OS):
 
 ```bash
-pyinstaller --noconfirm pyreqs.spec
+pyinstaller --noconfirm babyreqs.spec
 ```
 
 The `Release` GitHub Actions workflow runs the tests, publishes wheels to PyPI
@@ -145,8 +145,8 @@ on a `v*` tag, and attaches Windows/macOS/Linux bundles to the GitHub Release.
 
 Code layout:
 
-- `pyreqs.py` — entry point, dependency check and GUI/CLI dispatch
-- `pyreqs_gui/` — wxPython GUI split into dialogs, renderers and editor mixins
-- `pyreqs_cli.py` — headless command line interface
-- `pyreqs_core/` — repository/YAML, Markdown, PDF and shared data structures
+- `babyreqs.py` — entry point, dependency check and GUI/CLI dispatch
+- `babyreqs_gui/` — wxPython GUI split into dialogs, renderers and editor mixins
+- `babyreqs_cli.py` — headless command line interface
+- `babyreqs_core/` — repository/YAML, Markdown, PDF and shared data structures
   - `pdf.py` / `pdf_document.py` / `pdf_image.py` / `pdf_text.py` / `pdf_title.py` — PDF writer split into focused modules

@@ -1,4 +1,4 @@
-"""Shared constants and data structures for pyreqs.
+"""Shared constants and data structures for babyreqs.
 
 This module deliberately has no GUI dependencies so it can be used by the
 command line interface and by tests.

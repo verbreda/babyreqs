@@ -1,4 +1,4 @@
-"""Modal dialogs used by the pyreqs editor."""
+"""Modal dialogs used by the babyreqs editor."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ import platform
 import wx
 import wx.html
 
-from pyreqs_core import APP_NAME, DESCRIPTION, VERSION, DOCUMENTATION, render_markdown_html
+from babyreqs_core import APP_NAME, DESCRIPTION, VERSION, DOCUMENTATION, render_markdown_html
 
 
 class DocumentationDialog(wx.Dialog):
     def __init__(self, parent):
         super().__init__(
             parent,
-            title="pyreqs Documentation",
+            title="babyreqs Documentation",
             size=(860, 680),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )

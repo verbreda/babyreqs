@@ -1,4 +1,4 @@
-"""Application name and version information for pyreqs.
+"""Application name and version information for babyreqs.
 
 The version is read from the installed package metadata when available so a
 release only has to be bumped in ``pyproject.toml``.  Frozen PyInstaller builds
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from importlib import metadata
 
-APP_NAME = "pyreqs"
+APP_NAME = "babyreqs"
 DESCRIPTION = (
     "Git-backed YAML requirements editor with Markdown, math and PlantUML support"
 )

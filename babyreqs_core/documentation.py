@@ -1,14 +1,14 @@
 """In-app documentation shown by the Help dialog."""
 
-DOCUMENTATION = """# pyreqs Documentation
+DOCUMENTATION = """# babyreqs Documentation
 
 ## Overview
-pyreqs is a graphical editor for requirements stored as YAML files in a
+babyreqs is a graphical editor for requirements stored as YAML files in a
 git repository. Each requirement is one `REQ-*.yaml` file (the legacy
 `REQ_*.yaml` form is also accepted). Files that do not match are ignored, so
 `README.md` and other notes are safe to keep alongside requirements.
 
-A headless `pyreqs-cli` command is also available for validation, listing and
+A headless `babyreqs-cli` command is also available for validation, listing and
 exporting repositories without starting the GUI.
 
 ## Repository file format
@@ -54,7 +54,7 @@ columns are stored as additional top-level keys.
   ```
 
   Rendering is local only: install `plantuml` on `PATH`, or set
-  `PYREQS_PLANTUML_JAR` (or `PLANTUML_JAR`) to a `plantuml.jar` file and have
+  `BABYREQS_PLANTUML_JAR` (or `PLANTUML_JAR`) to a `plantuml.jar` file and have
   `java` available. No diagram data is sent to a remote service. If no renderer
   is configured, the source is displayed with an explanation.
 - `id`, `parents`, `children`, `title`, `rationale`, and `notes` are read-only in

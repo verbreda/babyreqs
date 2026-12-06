@@ -1,4 +1,4 @@
-"""A small dependency-free PDF writer used for pyreqs exports.
+"""A small dependency-free PDF writer used for babyreqs exports.
 
 The writer supports the standard PDF fonts, embedded PNG images (math and
 PlantUML diagrams), internal/external link annotations and an outline, without

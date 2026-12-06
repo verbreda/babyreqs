@@ -110,7 +110,7 @@ _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?
 
 
 def markdown_cache_dir() -> str:
-    path = os.path.join(tempfile.gettempdir(), "pyreqs-md-cache")
+    path = os.path.join(tempfile.gettempdir(), "babyreqs-md-cache")
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -158,7 +158,7 @@ _render_math_image = render_math_image
 def configured_plantuml_command() -> list[str] | None:
     """Find a *local* PlantUML renderer; never falls back to a web service."""
 
-    jar = os.environ.get("PYREQS_PLANTUML_JAR") or os.environ.get("PLANTUML_JAR")
+    jar = os.environ.get("BABYREQS_PLANTUML_JAR") or os.environ.get("PLANTUML_JAR")
     if jar and os.path.isfile(jar):
         java = shutil.which("java")
         if java:
@@ -192,14 +192,14 @@ def plantuml_status() -> str:
     if command:
         return "Local PlantUML renderer: " + " ".join(command)
 
-    jar = os.environ.get("PYREQS_PLANTUML_JAR") or os.environ.get("PLANTUML_JAR")
+    jar = os.environ.get("BABYREQS_PLANTUML_JAR") or os.environ.get("PLANTUML_JAR")
     if jar and not os.path.isfile(jar):
         return f"No local PlantUML renderer found: configured jar does not exist: {jar}"
     if jar and shutil.which("java") is None:
         return f"No local PlantUML renderer found: java is not on PATH for jar: {jar}"
     return (
         "No local PlantUML renderer found. Install 'plantuml' on PATH, or set "
-        "PYREQS_PLANTUML_JAR / PLANTUML_JAR to a plantuml.jar file (Java required)."
+        "BABYREQS_PLANTUML_JAR / PLANTUML_JAR to a plantuml.jar file (Java required)."
     )
 
 
@@ -220,7 +220,7 @@ def render_plantuml_image(source: str, cache: dict[str, str] | None = None) -> s
     path = os.path.join(markdown_cache_dir(), f"plantuml_{key}.png")
     if not os.path.isfile(path):
         try:
-            timeout = float(os.environ.get("PYREQS_PLANTUML_TIMEOUT", "60"))
+            timeout = float(os.environ.get("BABYREQS_PLANTUML_TIMEOUT", "60"))
             result = subprocess.run(
                 [*command, "-pipe", "-charset", "UTF-8", "-tpng"],
                 input=(source or "").encode("utf-8"),

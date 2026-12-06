@@ -9,7 +9,7 @@ import zlib
 
 import wx
 
-from pyreqs_core import (
+from babyreqs_core import (
     DEMO_SAMPLE_PARENT_LINKS,
     DEMO_SAMPLE_REQUIREMENTS,
     DEMO_SAMPLE_TITLE,
@@ -100,7 +100,7 @@ class EditorRepoMixin:
             self,
             "Repository directory name:",
             "Demo Requirements Repository",
-            "pyreqs_demo_sample",
+            "babyreqs_demo_sample",
         ) as dlg:
             if dlg.ShowModal() != wx.ID_OK:
                 return
@@ -269,7 +269,7 @@ class EditorRepoMixin:
             wx.MessageBox(f"Failed to prepare requirement files:\n{exc}", "Save Error", wx.OK | wx.ICON_ERROR)
             return False
 
-        message = "Update requirements from pyreqs"
+        message = "Update requirements from babyreqs"
         try:
             if interactive and (transaction.changed or warnings):
                 dialog = SaveChangesDialog(self, transaction.diff, warnings, message)

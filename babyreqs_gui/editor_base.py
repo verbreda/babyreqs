@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 import wx
 
-from pyreqs_core import APP_NAME, STATUS_CHOICES, RequirementSet, Status, as_requirement
+from babyreqs_core import APP_NAME, STATUS_CHOICES, RequirementSet, Status, as_requirement
 
 from .constants import HIERARCHY_FILTERS
 from .grid_view import RequirementsGridView
