@@ -49,12 +49,10 @@ jobs:
           if-no-files-found: error
 
   publish-pypi:
-    continue-on-error: true
     name: Publish to PyPI
     needs: build-dist
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
-    continue-on-error: true
     environment:
       name: pypi
       url: https://pypi.org/p/babyreqs
@@ -71,6 +69,9 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
+          # Re-running a tag (or re-tagging a commit) must not fail the release
+          # just because that version is already on PyPI.
+          skip-existing: true
 
   bundle:
     name: Bundle (${{ matrix.os }})
