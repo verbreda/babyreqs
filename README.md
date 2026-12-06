@@ -20,16 +20,42 @@ and export.
 
 Python 3.9+ and git are required.
 
+### Prebuilt bundles (easiest for end users)
+
+Download the archive for your platform from the repository's **Releases** page,
+extract it, and run `pyreqs`. The bundles include Python, wxPython and
+matplotlib, so no Python installation is needed. `git` is still required at
+runtime because repositories are git-backed.
+
+### Install with pip
+
+The desktop editor is an optional extra because wxPython is large and may need
+to compile on some Linux configurations:
+
 ```bash
-pip install -r requirements.txt
-# or, for an editable install with console scripts:
-pip install -e .
+pip install "pyreqs[gui]"   # desktop editor + CLI
+# or, in an isolated environment:
+pipx install "pyreqs[gui]"
 ```
 
-Optional: install matplotlib for rendered math images.
+For the headless CLI only (no wxPython download):
 
 ```bash
-pip install matplotlib
+pip install pyreqs
+pyreqs-cli --help
+```
+
+From a checkout, install everything for development:
+
+```bash
+pip install -e ".[gui,math,dev]"
+```
+
+Optional extras:
+
+```bash
+pip install "pyreqs[math]"   # rendered math images (matplotlib)
+pip install "pyreqs[all]"    # gui + math
 ```
 
 ### PlantUML (local rendering only)
@@ -98,8 +124,24 @@ saving writes and commits `title.yaml`.
 ## Development
 
 ```bash
+pip install -e ".[gui,math,dev]"
 python -m unittest discover -s tests -v
 ```
+
+Build a wheel/sdist:
+
+```bash
+python -m build
+```
+
+Build a standalone desktop bundle (run on the target OS):
+
+```bash
+pyinstaller --noconfirm pyreqs.spec
+```
+
+The `Release` GitHub Actions workflow runs the tests, publishes wheels to PyPI
+on a `v*` tag, and attaches Windows/macOS/Linux bundles to the GitHub Release.
 
 Code layout:
 

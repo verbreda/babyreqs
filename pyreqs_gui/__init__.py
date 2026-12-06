@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .dialogs import (
+    AboutDialog,
     DocumentationDialog,
     MultiLineTextDialog,
     RelationEditorDialog,
@@ -18,6 +19,7 @@ from .renderers import (
 )
 
 __all__ = [
+    "AboutDialog",
     "DocumentationDialog",
     "MarkdownGridCellRenderer",
     "MultiLineTextDialog",

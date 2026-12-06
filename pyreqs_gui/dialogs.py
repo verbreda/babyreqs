@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import platform
+
 import wx
 import wx.html
 
-from pyreqs_core import DOCUMENTATION, render_markdown_html
+from pyreqs_core import APP_NAME, DESCRIPTION, VERSION, DOCUMENTATION, render_markdown_html
 
 
 class DocumentationDialog(wx.Dialog):
@@ -53,6 +55,73 @@ class DocumentationDialog(wx.Dialog):
             self.EndModal(wx.ID_CLOSE)
         else:
             self.Destroy()
+
+
+class AboutDialog(wx.Dialog):
+    """Show application name, release version and runtime details."""
+
+    def __init__(self, parent):
+        super().__init__(
+            parent,
+            title=f"About {APP_NAME}",
+            size=(460, 320),
+            style=wx.DEFAULT_DIALOG_STYLE,
+        )
+        panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        title = wx.StaticText(panel, label=APP_NAME)
+        title_font = title.GetFont()
+        title_font.SetPointSize(title_font.GetPointSize() + 8)
+        title_font.MakeBold()
+        title.SetFont(title_font)
+        sizer.Add(title, 0, wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP, 18)
+
+        version = wx.StaticText(panel, label=f"Version {VERSION}")
+        version_font = version.GetFont()
+        version_font.MakeBold()
+        version.SetFont(version_font)
+        sizer.Add(version, 0, wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP, 4)
+
+        description = wx.StaticText(
+            panel,
+            label=DESCRIPTION,
+            style=wx.ALIGN_CENTRE_HORIZONTAL,
+        )
+        description.Wrap(400)
+        sizer.Add(
+            description,
+            0,
+            wx.ALIGN_CENTRE_HORIZONTAL | wx.LEFT | wx.RIGHT | wx.TOP,
+            12,
+        )
+
+        sizer.Add(wx.StaticLine(panel), 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 18)
+
+        details = wx.StaticText(
+            panel,
+            label=(
+                f"Python {platform.python_version()}\n"
+                f"wxPython {wx.version()}\n"
+                "License: MIT"
+            ),
+        )
+        details.SetForegroundColour(
+            wx.SystemSettings.GetColour(wx.SYS_COLOUR_GRAYTEXT)
+        )
+        sizer.Add(details, 0, wx.LEFT | wx.RIGHT | wx.TOP, 18)
+        sizer.AddStretchSpacer()
+
+        panel.SetSizer(sizer)
+
+        outer_sizer = wx.BoxSizer(wx.VERTICAL)
+        outer_sizer.Add(panel, 1, wx.EXPAND)
+        button_sizer = self.CreateButtonSizer(wx.OK)
+        if button_sizer:
+            outer_sizer.Add(button_sizer, 0, wx.EXPAND | wx.ALL, 10)
+        self.SetSizer(outer_sizer)
+
+        self.CentreOnParent()
 
 
 class MultiLineTextDialog(wx.Dialog):

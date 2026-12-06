@@ -12,13 +12,19 @@ license = { text = "MIT" }
 authors = [{ name = "pyreqs contributors" }]
 dependencies = [
     "PyYAML>=6.0",
-    "wxPython>=4.2",
 ]
 
 [project.optional-dependencies]
-cli = ["PyYAML>=6.0"]
+# Install the desktop editor with: pip install "pyreqs[gui]"
+gui = ["wxPython>=4.2"]
+# Rendered math in notes/PDF (optional).
 math = ["matplotlib>=3.7"]
-dev = ["pytest>=7.0", "matplotlib>=3.7"]
+# Convenience extra for development and packaging.
+dev = ["pytest>=7.0", "matplotlib>=3.7", "pyinstaller>=6.0"]
+# Everything needed to run the full application.
+all = ["wxPython>=4.2", "matplotlib>=3.7"]
+# Retained for backwards compatibility; the CLI only needs PyYAML.
+cli = ["PyYAML>=6.0"]
 
 [project.scripts]
 pyreqs = "pyreqs:main"

@@ -27,7 +27,7 @@ from pyreqs_core import (
     stringify,
 )
 
-from .dialogs import DocumentationDialog, SaveChangesDialog, TitlePageDialog
+from .dialogs import AboutDialog, DocumentationDialog, SaveChangesDialog, TitlePageDialog
 
 
 class EditorRepoMixin:
@@ -567,6 +567,11 @@ class EditorRepoMixin:
 
     def on_show_documentation(self, event):
         dialog = DocumentationDialog(self)
+        dialog.ShowModal()
+        dialog.Destroy()
+
+    def on_show_about(self, event):
+        dialog = AboutDialog(self)
         dialog.ShowModal()
         dialog.Destroy()
 

@@ -38,8 +38,10 @@ def _runtime_check() -> None:
         sys.stderr.write(
             "pyreqs is missing required Python dependencies:\n"
             + "\n".join(missing)
-            + "\n\nInstall them with:\n"
-            + "  pip install wxPython PyYAML\n"
+            + "\n\nThe graphical editor is an optional extra. Install it with:\n"
+            + "  pip install \"pyreqs[gui]\"\n"
+            + "\nFor the headless CLI alone:\n"
+            + "  pip install pyreqs\n"
         )
         raise SystemExit(1)
 

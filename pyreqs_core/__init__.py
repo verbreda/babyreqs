@@ -29,6 +29,7 @@ from .common import (
 )
 from .documentation import DOCUMENTATION
 from .errors import CommitError, PyreqsError, RepositoryError, ValidationError
+from .version import APP_NAME, DESCRIPTION, VERSION, __version__
 from .git import GitClient
 from .markdown import (
     Block,
@@ -153,4 +154,4 @@ def __getattr__(name: str):
 
 __all__ = [name for name in globals() if not name.startswith("__")] + list(
     _DEPRECATED_ALIASES
-)
+) + ["__version__"]

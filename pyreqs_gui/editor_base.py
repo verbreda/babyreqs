@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 import wx
 
-from pyreqs_core import STATUS_CHOICES, RequirementSet, Status, as_requirement
+from pyreqs_core import APP_NAME, STATUS_CHOICES, RequirementSet, Status, as_requirement
 
 from .constants import HIERARCHY_FILTERS
 from .grid_view import RequirementsGridView
@@ -196,6 +196,8 @@ class EditorBaseMixin:
         help_menu = wx.Menu()
         self.mi_documentation = help_menu.Append(wx.ID_ANY, "Documentation...\tF1")
         self.mi_plantuml_status = help_menu.Append(wx.ID_ANY, "PlantUML Renderer Status...")
+        help_menu.AppendSeparator()
+        self.mi_about = help_menu.Append(wx.ID_ABOUT, f"About {APP_NAME}...")
         menu_bar.Append(help_menu, "&Help")
 
         self.SetMenuBar(menu_bar)
@@ -222,6 +224,7 @@ class EditorBaseMixin:
             (self.mi_collapse_tree, self.on_collapse_tree),
             (self.mi_documentation, self.on_show_documentation),
             (self.mi_plantuml_status, self.on_plantuml_status),
+            (self.mi_about, self.on_show_about),
         )
         for item, handler in bindings:
             self.Bind(wx.EVT_MENU, handler, id=item.GetId())
