@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import wx
 
 from babyreqs_core import Requirement, requirement_filename
@@ -69,26 +67,19 @@ class EditorEditMixin:
             self._set_dirty(True)
             self._refresh_grid_view()
 
-    def on_edit_text(self, event):
-        new_name = event.GetEventObject().GetValue().strip()
-        if not new_name:
-            return
-        # Normalize to lowercase + remove special chars
-        normalized = re.sub(r'[^a-zA-Z0-9]', '', new_name.lower())
-        # ... update column name with normalized name
+    def on_edit_text(self, event=None, col_name: str | None = None):
         if not self.repo_path:
             return
         data_idx = self._get_selected_data_index()
         if data_idx is None:
             return
-        c_idx = self.grid.GetGridCursorCol()
-        if c_idx < 0 or c_idx >= len(self.display_columns):
-            c_idx = self.display_columns.index("notes") if "notes" in self.display_columns else 0
-        col_name = self.display_columns[c_idx]
+        if col_name is None:
+            c_idx = self.grid.GetGridCursorCol()
+            if c_idx < 0 or c_idx >= len(self.display_columns):
+                c_idx = self.display_columns.index("notes") if "notes" in self.display_columns else 0
+            col_name = self.display_columns[c_idx]
         if col_name in ("id", "parents", "children", "status"):
-            fallback = "notes" if "notes" in self.display_columns else "title"
-            col_name = fallback
-            c_idx = self.display_columns.index(col_name)
+            col_name = "notes" if "notes" in self.display_columns else "title"
 
         # Only open multiline editor for markdown/multiline fields.
         if col_name not in ("title", "notes", "rationale"):

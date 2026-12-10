@@ -312,7 +312,7 @@ class EditorGridMixin:
             self.on_edit_relations("children")
             return
         if col_name in ("title", "notes", "rationale"):
-            self.on_edit_text(None)
+            self.on_edit_text(None, col_name)
             return
         event.Skip()
 
