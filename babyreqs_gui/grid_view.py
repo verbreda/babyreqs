@@ -35,6 +35,16 @@ class RequirementsGridView:
         grid.SetDefaultCellAlignment(wx.ALIGN_LEFT, wx.ALIGN_TOP)
         grid.SetDefaultRenderer(gridlib.GridCellAutoWrapStringRenderer())
 
+        # wxGrid 4.3+ lets the label windows be resized interactively. Dragging
+        # the column label height can grow the header until it fills half the
+        # window, and that is awkward to undo, so keep the header fixed. The
+        # methods do not exist in older wxPython releases, where label resizing
+        # was not supported anyway.
+        for method_name in ("DisableDragColLabelSize", "DisableDragRowLabelSize"):
+            disable = getattr(grid, method_name, None)
+            if callable(disable):
+                disable()
+
         owner = self.owner
         grid.Bind(gridlib.EVT_GRID_CELL_CHANGED, owner._on_cell_changed)
         grid.Bind(gridlib.EVT_GRID_LABEL_LEFT_CLICK, owner._on_header_click)
