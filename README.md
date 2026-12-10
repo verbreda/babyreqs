@@ -1,5 +1,9 @@
 # babyreqs
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/verbreda/babyreqs/main/docs/images/babyreqs-logo.png" alt="babyreqs logo" width="220">
+</p>
+
 [![PyPI version](https://img.shields.io/pypi/v/babyreqs.svg)](https://pypi.org/project/babyreqs/)
 [![Python versions](https://img.shields.io/pypi/pyversions/babyreqs.svg)](https://pypi.org/project/babyreqs/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

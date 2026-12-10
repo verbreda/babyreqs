@@ -29,6 +29,9 @@ display.
 | `babyreqs_core/` | Model, repository/YAML, Markdown, PDF, git helpers, version |
 | `babyreqs_core/pdf_*.py` | PDF writer split into focused modules |
 | `babyreqs_gui/` | wxPython dialogs, renderers and editor mixins |
+| `babyreqs_gui/assets/` | Application icon and logo (packaged with the wheel) |
+| `docs/images/` | Artwork used by the README and wiki |
+| `scripts/generate_logo_assets.py` | Regenerates image assets from `babyreqs_logo.jpg` |
 | `babyreqs_demo_sample/` | Example repository (62 requirements) |
 | `tests/` | Unit tests |
 | `babyreqs.spec` | PyInstaller build specification |
@@ -36,6 +39,22 @@ display.
 
 `babyreqs_core` has no GUI dependency and is safe to import on a headless
 machine. `babyreqs_gui` is only imported by `babyreqs.py`.
+
+## Branding assets
+
+The mascot artwork lives in `babyreqs_logo.jpg` at the repository root. The
+derived PNG/ICO/ICNS files are committed, so neither building nor running the
+application needs Pillow. To regenerate them after changing the artwork:
+
+```bash
+pip install pillow
+python scripts/generate_logo_assets.py
+```
+
+The script keys out the flat background and writes `babyreqs_gui/assets/`,
+`docs/images/` and `docs/wiki/images/`. The app icon and in-app logo are loaded
+through `babyreqs_gui/resources.py`, which works from a source checkout, a
+wheel and a PyInstaller bundle.
 
 ## Building distributions
 

@@ -40,6 +40,10 @@ EOF
 fi
 
 cp "${SOURCE}"/*.md "${WORKDIR}/wiki/"
+if [ -d "${SOURCE}/images" ]; then
+    mkdir -p "${WORKDIR}/wiki/images"
+    cp "${SOURCE}"/images/* "${WORKDIR}/wiki/images/"
+fi
 
 cd "${WORKDIR}/wiki"
 git add --all

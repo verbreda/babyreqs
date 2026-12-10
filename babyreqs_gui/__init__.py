@@ -17,6 +17,7 @@ from .renderers import (
     _as_wx_colour,
     _readable_text_colour,
 )
+from .splash import SPLASH_DURATION_MS, show_splash
 
 __all__ = [
     "AboutDialog",
@@ -26,8 +27,10 @@ __all__ = [
     "MultilineGridCellRenderer",
     "RelationEditorDialog",
     "RequirementsEditor",
+    "SPLASH_DURATION_MS",
     "SaveChangesDialog",
     "TitlePageDialog",
     "_as_wx_colour",
     "_readable_text_colour",
+    "show_splash",
 ]

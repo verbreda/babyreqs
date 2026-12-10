@@ -9,15 +9,20 @@ import wx
 
 from babyreqs_core import APP_NAME, STATUS_CHOICES, RequirementSet, Status, as_requirement
 
-from .constants import HIERARCHY_FILTERS
+from .constants import APP_TITLE, HIERARCHY_FILTERS
 from .grid_view import RequirementsGridView
 from .models import RequirementTableModel, RequirementTreeModel
+from .resources import load_icon
 from .tree_view import RequirementsTreeView
 
 
 class EditorBaseMixin:
     def __init__(self, initial_repo_path: str | None = None):
-        super().__init__(None, title="Requirements Markdown Editor", size=(1160, 620))
+        super().__init__(None, title=APP_TITLE, size=(1160, 620))
+
+        icon = load_icon()
+        if icon.IsOk():
+            self.SetIcon(icon)
 
         self.repo_path: str | None = None
         self.repository = None
@@ -168,6 +173,8 @@ class EditorBaseMixin:
         self.mi_edit_title_page = file_menu.Append(wx.ID_ANY, "Edit Title Page...")
         file_menu.AppendSeparator()
         self.mi_save = file_menu.Append(wx.ID_ANY, "Save and Commit\tCtrl+S")
+        file_menu.AppendSeparator()
+        self.mi_exit = file_menu.Append(wx.ID_EXIT, "Exit\tCtrl+Q")
         menu_bar.Append(file_menu, "&File")
 
         edit_menu = wx.Menu()
@@ -225,6 +232,7 @@ class EditorBaseMixin:
             (self.mi_documentation, self.on_show_documentation),
             (self.mi_plantuml_status, self.on_plantuml_status),
             (self.mi_about, self.on_show_about),
+            (self.mi_exit, self.on_exit),
         )
         for item, handler in bindings:
             self.Bind(wx.EVT_MENU, handler, id=item.GetId())
@@ -533,9 +541,9 @@ class EditorBaseMixin:
         self.dirty = dirty
         if self.repo_path:
             star = " *" if dirty else ""
-            self.SetTitle(f"Requirements Markdown Editor - {self.repo_path}{star}")
+            self.SetTitle(f"{APP_TITLE} - {self.repo_path}{star}")
         else:
-            self.SetTitle("Requirements Markdown Editor")
+            self.SetTitle(APP_TITLE)
 
     def _confirm_discard_changes(self) -> bool:
         if not self.dirty:
@@ -554,6 +562,11 @@ class EditorBaseMixin:
         if res == wx.ID_NO:
             return True
         return False
+
+    def on_exit(self, event):
+        # Close() raises EVT_CLOSE, which on_close() uses to prompt for
+        # unsaved changes before the window is allowed to close.
+        self.Close()
 
     def on_close(self, event):
         if event.CanVeto() and not self._confirm_discard_changes():

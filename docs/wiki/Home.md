@@ -1,5 +1,7 @@
 # babyreqs wiki
 
+![babyreqs logo](https://raw.githubusercontent.com/wiki/verbreda/babyreqs/images/babyreqs-logo.png)
+
 **babyreqs** is a desktop editor for requirements kept as one YAML file per
 requirement inside a git repository. Every save is validated, written atomically
 and committed, so the repository history is the audit trail.

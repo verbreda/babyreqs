@@ -538,6 +538,23 @@ class PdfTests(unittest.TestCase):
             )
 
 
+class AssetTests(unittest.TestCase):
+    def test_gui_image_assets_are_present(self):
+        assets = ROOT / "babyreqs_gui" / "assets"
+        for name in (
+            "babyreqs-icon.png",
+            "babyreqs-logo.png",
+            "babyreqs.ico",
+            "babyreqs.icns",
+        ):
+            with self.subTest(asset=name):
+                self.assertTrue((assets / name).is_file(), name)
+        self.assertTrue((ROOT / "docs" / "images" / "babyreqs-logo.png").is_file())
+        self.assertTrue(
+            (ROOT / "docs" / "wiki" / "images" / "babyreqs-logo.png").is_file()
+        )
+
+
 class CliTests(unittest.TestCase):
     def test_validate_list_and_export(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -27,7 +27,7 @@ a = Analysis(
     ["babyreqs.py"],
     pathex=[],
     binaries=wx_binaries,
-    datas=wx_datas,
+    datas=wx_datas + [("babyreqs_gui/assets", "babyreqs_gui/assets")],
     hiddenimports=wx_hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -63,6 +63,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon="babyreqs_gui/assets/babyreqs.ico" if sys.platform == "win32" else None,
 )
 
 coll = COLLECT(
@@ -80,6 +81,6 @@ if sys.platform == "darwin":
     app = BUNDLE(
         coll,
         name="babyreqs.app",
-        icon=None,
+        icon="babyreqs_gui/assets/babyreqs.icns",
         bundle_identifier="org.babyreqs.editor",
     )

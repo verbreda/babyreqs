@@ -9,6 +9,8 @@ import wx.html
 
 from babyreqs_core import APP_NAME, DESCRIPTION, VERSION, DOCUMENTATION, render_markdown_html
 
+from .resources import load_bitmap, load_icon
+
 
 class DocumentationDialog(wx.Dialog):
     def __init__(self, parent):
@@ -20,6 +22,15 @@ class DocumentationDialog(wx.Dialog):
         )
         panel = wx.Panel(self)
         sizer = wx.BoxSizer(wx.VERTICAL)
+
+        logo = load_bitmap("babyreqs-logo.png", 96)
+        if logo.IsOk():
+            sizer.Add(
+                wx.StaticBitmap(panel, bitmap=logo),
+                0,
+                wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP,
+                12,
+            )
 
         self.html_ctrl = wx.html.HtmlWindow(panel, style=wx.html.HW_SCROLLBAR_AUTO)
         self.html_ctrl.SetBorders(12)
@@ -38,6 +49,9 @@ class DocumentationDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self._on_close, id=wx.ID_CLOSE)
         self.Bind(wx.EVT_CLOSE, self._on_close)
         self.SetEscapeId(wx.ID_CLOSE)
+        icon = load_icon()
+        if icon.IsOk():
+            self.SetIcon(icon)
         self.CentreOnParent()
 
     def _on_link_clicked(self, event):
@@ -64,18 +78,27 @@ class AboutDialog(wx.Dialog):
         super().__init__(
             parent,
             title=f"About {APP_NAME}",
-            size=(460, 320),
+            size=(460, 420),
             style=wx.DEFAULT_DIALOG_STYLE,
         )
         panel = wx.Panel(self)
         sizer = wx.BoxSizer(wx.VERTICAL)
+
+        logo = load_bitmap("babyreqs-icon.png", 96)
+        if logo.IsOk():
+            sizer.Add(
+                wx.StaticBitmap(panel, bitmap=logo),
+                0,
+                wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP,
+                16,
+            )
 
         title = wx.StaticText(panel, label=APP_NAME)
         title_font = title.GetFont()
         title_font.SetPointSize(title_font.GetPointSize() + 8)
         title_font.MakeBold()
         title.SetFont(title_font)
-        sizer.Add(title, 0, wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP, 18)
+        sizer.Add(title, 0, wx.ALIGN_CENTRE_HORIZONTAL | wx.TOP, 10)
 
         version = wx.StaticText(panel, label=f"Version {VERSION}")
         version_font = version.GetFont()
@@ -121,6 +144,9 @@ class AboutDialog(wx.Dialog):
             outer_sizer.Add(button_sizer, 0, wx.EXPAND | wx.ALL, 10)
         self.SetSizer(outer_sizer)
 
+        icon = load_icon()
+        if icon.IsOk():
+            self.SetIcon(icon)
         self.CentreOnParent()
 
 

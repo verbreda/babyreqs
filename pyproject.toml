@@ -33,5 +33,9 @@ babyreqs-cli = "babyreqs_cli:main"
 [tool.setuptools]
 py-modules = ["babyreqs", "babyreqs_cli"]
 
+[tool.setuptools.package-data]
+# Image assets used by the application (window icon, About and Help dialogs).
+babyreqs_gui = ["assets/*.png"]
+
 [tool.setuptools.packages.find]
 include = ["babyreqs_core*", "babyreqs_gui*"]

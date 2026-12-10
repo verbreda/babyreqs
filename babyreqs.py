@@ -56,7 +56,7 @@ _runtime_check()
 
 import wx
 
-from babyreqs_gui import RequirementsEditor
+from babyreqs_gui import RequirementsEditor, SPLASH_DURATION_MS, show_splash
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,8 +66,20 @@ def main(argv: list[str] | None = None) -> int:
     # a spurious focus-out event (e.g. on the first click into the grid).  Keep
     # warnings and errors, but hide debug-level noise.
     wx.Log.SetLogLevel(wx.LOG_Warning)
+    # Show the splash first. The main window is built (but kept hidden) so it
+    # can appear immediately once the splash duration has elapsed.
+    splash = show_splash()
     frame = RequirementsEditor(initial_repo_path=args[0] if args else None)
-    frame.Show()
+
+    def reveal():
+        frame.Show()
+        frame.Raise()
+        try:
+            splash.Destroy()
+        except RuntimeError:  # already destroyed (e.g. clicked away)
+            pass
+
+    wx.CallLater(SPLASH_DURATION_MS, reveal)
     app.MainLoop()
     return 0
 
