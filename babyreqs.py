@@ -73,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def reveal():
         frame.Show()
+        frame.Maximize(True)
         frame.Raise()
         try:
             splash.Destroy()

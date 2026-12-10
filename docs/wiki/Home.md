@@ -11,6 +11,14 @@ and committed, so the repository history is the audit trail.
 - Source: <https://github.com/verbreda/babyreqs>
 - Issues: <https://github.com/verbreda/babyreqs/issues>
 
+## Screenshots
+
+![babyreqs editing the demo repository](https://raw.githubusercontent.com/wiki/verbreda/babyreqs/images/babyreqs-demo-overview.png)
+
+*The bundled IEEE 802.1Q / RFC 1812 demo repository: hierarchy tree,
+colour-coded statuses, relations and custom columns, with Markdown, math and
+PlantUML diagrams rendered in the grid.*
+
 ## Contents
 
 - [[Installation]] — prebuilt bundles, pip extras and platform notes

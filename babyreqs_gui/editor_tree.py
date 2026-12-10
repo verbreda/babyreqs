@@ -93,15 +93,10 @@ class EditorTreeMixin:
                 if code not in covered:
                     add_node(root, code, set())
 
-            top_level_items = []
-            item, cookie = self.tree.GetFirstChild(root)
-            while item.IsOk():
-                top_level_items.append(item)
-                item, cookie = self.tree.GetNextChild(root, cookie)
-
             if first_build:
-                for item in top_level_items:
-                    self.tree.Expand(item)
+                # Start with the whole hierarchy visible rather than only the
+                # top level.
+                self.tree_view.expand_all()
                 self._tree_has_been_populated = True
             else:
                 for data_idx, items in self.data_to_tree_items.items():

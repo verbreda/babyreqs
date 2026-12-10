@@ -13,9 +13,17 @@ Switching repositories prompts to save or discard pending changes.
 
 ## The main window
 
+The window opens maximized with the full hierarchy expanded. Use
+**View > Expand Tree / Collapse Tree** to change the tree state.
+
 The grid lists every requirement; the tree on the left shows the hierarchy and
 stays in sync with the grid selection. A requirement can appear more than once in
 the tree when it has multiple parents.
+
+![The main window showing the demo repository](https://raw.githubusercontent.com/wiki/verbreda/babyreqs/images/babyreqs-demo-overview.png)
+
+*The demo repository: hierarchy on the left, editable grid on the right, with
+status colours, relations, custom columns, Markdown, math and PlantUML.*
 
 ## Editing
 
@@ -71,6 +79,13 @@ If the repository contains `title.yaml` (or `title.yml`), its `title`,
 `subtitle` and remaining fields appear on the PDF title page. Use
 **File > Edit Title Page...** to edit those fields; clearing every field removes
 the file.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/wiki/verbreda/babyreqs/images/babyreqs-demo-title-page.png" alt="PDF title page generated from the demo repository" width="520">
+</p>
+
+*The demo repository's `title.yaml` rendered as the first page of the PDF
+export.*
 
 ## Status colours
 
