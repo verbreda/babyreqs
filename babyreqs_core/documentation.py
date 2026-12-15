@@ -140,8 +140,9 @@ labels use matching text colors. PDF output uses print-friendly light colors.
 - **PlantUML Renderer Status...** reports which local renderer was detected and
   how to configure one if none was found.
 - **About babyreqs...** shows the release version, Python version and wxPython
-  version. The version comes from the installed package, so it matches the
-  published release.
+  version. The startup splash screen also shows the release version. The value
+  is defined in `babyreqs_core/version.py` and kept in sync with
+  `pyproject.toml` for each release.
 
 ## Keyboard shortcuts
 - `Ctrl+O` - Open repository

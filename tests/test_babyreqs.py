@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from babyreqs_core import (
     DEMO_SAMPLE_TITLE,
     CommitResult,
     RequirementWriteTransaction,
+    VERSION,
     _build_requirements_pdf,
     _build_write_plan,
     _initialize_repository,
@@ -597,6 +599,14 @@ class AssetTests(unittest.TestCase):
         self.assertTrue(
             (ROOT / "docs" / "wiki" / "images" / "babyreqs-logo.png").is_file()
         )
+
+
+class VersionTests(unittest.TestCase):
+    def test_reported_version_matches_pyproject(self):
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertEqual(VERSION, match.group(1))
 
 
 class CliTests(unittest.TestCase):

@@ -1,14 +1,13 @@
 """Application name and version information for babyreqs.
 
-The version is read from the installed package metadata when available so a
-release only has to be bumped in ``pyproject.toml``.  Frozen PyInstaller builds
-and source checkouts may not have metadata, so a fallback keeps the About dialog
-useful there as well.
+``VERSION`` is the single source of truth at runtime and is kept in sync with
+``project.version`` in ``pyproject.toml`` during release.  Installed package
+metadata is deliberately not consulted: a source checkout can contain a stale
+``*.egg-info`` directory, which would make the About dialog report an old
+version even though the code being run is newer.
 """
 
 from __future__ import annotations
-
-from importlib import metadata
 
 APP_NAME = "babyreqs"
 DESCRIPTION = (
@@ -16,19 +15,7 @@ DESCRIPTION = (
 )
 
 # Keep in sync with ``project.version`` in pyproject.toml.
-_FALLBACK_VERSION = "0.3.2"
-
-
-def _detect_version() -> str:
-    try:
-        return metadata.version(APP_NAME)
-    except metadata.PackageNotFoundError:
-        return _FALLBACK_VERSION
-    except Exception:  # pragma: no cover - defensive for unusual environments
-        return _FALLBACK_VERSION
-
-
-VERSION = _detect_version()
+VERSION = "0.3.2"
 __version__ = VERSION
 
 __all__ = ["APP_NAME", "DESCRIPTION", "VERSION", "__version__"]

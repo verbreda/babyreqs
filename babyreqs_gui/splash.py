@@ -5,6 +5,8 @@ from __future__ import annotations
 import wx
 import wx.adv
 
+from babyreqs_core import VERSION
+
 from .constants import APP_SUBTITLE
 from .resources import load_bitmap
 
@@ -35,8 +37,18 @@ def build_splash_bitmap() -> wx.Bitmap:
     font.MakeBold()
     dc.SetFont(font)
     dc.SetTextForeground(_CAPTION_COLOUR)
+
+    version_text = f"Version {VERSION}"
+    version_font = wx.Font(font)
+    version_font.SetPointSize(max(8, font.GetPointSize() - 3))
+    dc.SetFont(version_font)
+    version_width, version_height = dc.GetTextExtent(version_text)
+    version_y = height - version_height - 14
+    dc.DrawText(version_text, (width - version_width) // 2, version_y)
+
+    dc.SetFont(font)
     text_width, text_height = dc.GetTextExtent(APP_SUBTITLE)
-    dc.DrawText(APP_SUBTITLE, (width - text_width) // 2, height - text_height - 22)
+    dc.DrawText(APP_SUBTITLE, (width - text_width) // 2, version_y - text_height - 6)
 
     dc.SelectObject(wx.NullBitmap)
     return bitmap

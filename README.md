@@ -159,9 +159,9 @@ Keyboard shortcuts:
 | `F1` | In-app documentation |
 | `Esc` | Cancel cell edit or clear filter |
 
-**Help > About babyreqs...** shows the application version and runtime details.
-The version is read from the installed package metadata, so releases only need
-`version` bumped in `pyproject.toml`.
+**Help > About babyreqs...** and the startup splash screen show the application
+version. The version is defined in `babyreqs_core/version.py` and kept in sync
+with `project.version` in `pyproject.toml` for each release.
 
 ### CLI
 
