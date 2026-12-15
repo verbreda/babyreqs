@@ -18,18 +18,13 @@ from babyreqs_core import (
     DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
     CommitResult,
-    Requirement,
-    RequirementSet,
-    RequirementTableModel,
     RequirementWriteTransaction,
-    Status,
     _build_requirements_pdf,
     _build_write_plan,
     _initialize_repository,
     _load_requirement_rows,
     _validate_rows,
     _PdfDocument,
-    filters_hiding_row,
     load_png,
     load_title_metadata,
     markdown,
@@ -656,148 +651,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual(exported.returncode, 0, exported.stderr)
             self.assertTrue(csv_path.exists())
             self.assertTrue(pdf_path.read_bytes().startswith(b"%PDF-1.4"))
-
-
-class _FakeChoice:
-    def __init__(self, value: str = ""):
-        self.value = value
-
-    def GetValue(self) -> str:
-        return self.value
-
-    def GetStringSelection(self) -> str:
-        return self.value
-
-    def ChangeValue(self, value: str) -> None:
-        self.value = value
-
-
-class _FakeTimer:
-    def Stop(self) -> None:
-        pass
-
-
-class _FilterHarness:
-    """Minimal stand-in for the wx editor used to exercise filter helpers."""
-
-    def __init__(self, rows, parent_links=()):
-        document = RequirementSet(requirements=rows, parent_links=set(parent_links))
-        self.rows = document.requirements
-        self.table_model = RequirementTableModel(document)
-        self.display_columns = self.table_model.display_columns
-        self.status_visible = {status.value: True for status in Status}
-        self.hierarchy_visible = {"Roots": False, "Leaves": False}
-        self.txt_search = _FakeChoice()
-        self.choice_filter_col = _FakeChoice("All Columns")
-        self._filter_timer = _FakeTimer()
-        self.filtered_indices: list[int] = []
-        self.refresh_count = 0
-        self._refresh_grid_view()
-
-    def _filtered_indices_for_controls(self) -> list[int]:
-        return self.table_model.visible_indices(
-            status_visible=self.status_visible,
-            hierarchy_visible=self.hierarchy_visible,
-            search_term=self.txt_search.GetValue(),
-            filter_column=self.choice_filter_col.GetStringSelection(),
-        )
-
-    def _refresh_grid_view(self) -> None:
-        self.refresh_count += 1
-        self.filtered_indices = self._filtered_indices_for_controls()
-
-    def _clear_hierarchy_filters(self, refresh: bool = True) -> None:
-        for name in self.hierarchy_visible:
-            self.hierarchy_visible[name] = False
-
-    def _ensure_row_visible(self, data_idx: int) -> bool:
-        adjustment = filters_hiding_row(
-            self.table_model,
-            data_idx,
-            status_visible=self.status_visible,
-            hierarchy_visible=self.hierarchy_visible,
-            search_term=self.txt_search.GetValue(),
-            filter_column=self.choice_filter_col.GetStringSelection(),
-        )
-        if not adjustment.needed:
-            return True
-
-        if adjustment.status is not None:
-            self.status_visible[adjustment.status] = True
-        if adjustment.hierarchy:
-            self._clear_hierarchy_filters()
-        if adjustment.search:
-            self._filter_timer.Stop()
-            self.txt_search.ChangeValue("")
-
-        self._refresh_grid_view()
-        return data_idx in self.filtered_indices
-
-
-class FilterEditTests(unittest.TestCase):
-    @staticmethod
-    def _row(req_id: str, title: str, status: str = "Active") -> Requirement:
-        return Requirement.from_values(
-            {"id": req_id, "title": title, "status": status}
-        )
-
-    def test_edit_that_breaks_search_only_clears_search(self):
-        harness = _FilterHarness([self._row("REQ-001", "alpha"), self._row("REQ-002", "beta")])
-        harness.choice_filter_col.value = "title"
-        harness.txt_search.value = "alpha"
-        harness.status_visible["Deleted"] = False
-        harness.hierarchy_visible["Roots"] = True
-        harness._refresh_grid_view()
-        self.assertEqual(harness.filtered_indices, [0])
-
-        # Simulate the user editing the title so the search no longer matches.
-        harness.rows[0].values["title"] = "gamma"
-        self.assertTrue(harness._ensure_row_visible(0))
-
-        self.assertEqual(harness.txt_search.GetValue(), "")
-        self.assertEqual(harness.choice_filter_col.GetStringSelection(), "title")
-        self.assertFalse(harness.status_visible["Deleted"])
-        self.assertTrue(harness.hierarchy_visible["Roots"])
-        self.assertIn(0, harness.filtered_indices)
-
-    def test_edit_that_breaks_status_only_reenables_that_status(self):
-        harness = _FilterHarness([self._row("REQ-001", "alpha", "Deleted")])
-        harness.status_visible["Deleted"] = False
-        harness.hierarchy_visible["Leaves"] = True
-        harness.txt_search.value = "REQ"
-        harness._refresh_grid_view()
-        self.assertEqual(harness.filtered_indices, [])
-
-        self.assertTrue(harness._ensure_row_visible(0))
-        self.assertTrue(harness.status_visible["Deleted"])
-        self.assertEqual(harness.txt_search.GetValue(), "REQ")
-        self.assertTrue(harness.hierarchy_visible["Leaves"])
-        self.assertEqual(harness.filtered_indices, [0])
-
-    def test_edit_that_breaks_hierarchy_only_clears_hierarchy_filters(self):
-        harness = _FilterHarness(
-            [self._row("REQ-001", "parent"), self._row("REQ-002", "child")],
-            parent_links={("REQ-002", "REQ-001")},
-        )
-        harness.hierarchy_visible["Roots"] = True
-        harness.txt_search.value = "REQ"
-        harness._refresh_grid_view()
-        self.assertEqual(harness.filtered_indices, [0])
-
-        self.assertTrue(harness._ensure_row_visible(1))
-        self.assertFalse(harness.hierarchy_visible["Roots"])
-        self.assertEqual(harness.txt_search.GetValue(), "REQ")
-        self.assertIn(1, harness.filtered_indices)
-
-    def test_visible_row_does_not_change_filters(self):
-        harness = _FilterHarness([self._row("REQ-001", "alpha")])
-        harness.txt_search.value = "alpha"
-        harness._refresh_grid_view()
-        before = harness.refresh_count
-
-        self.assertTrue(harness._ensure_row_visible(0))
-        self.assertEqual(harness.txt_search.GetValue(), "alpha")
-        self.assertEqual(harness.refresh_count, before)
 
 
 if __name__ == "__main__":

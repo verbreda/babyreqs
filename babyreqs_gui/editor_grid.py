@@ -6,7 +6,7 @@ import re
 
 import wx
 
-from babyreqs_core import STATUS_CHOICES, Status, filters_hiding_row
+from babyreqs_core import STATUS_CHOICES, Status
 
 from .constants import HIERARCHY_FILTERS
 
@@ -117,39 +117,9 @@ class EditorGridMixin:
             sort_ascending=self.sort_ascending,
         )
 
-    def _ensure_row_visible(self, data_idx: int) -> bool:
-        """Clear only the filters that hide ``data_idx``; keep the rest intact."""
-
-        adjustment = filters_hiding_row(
-            self.table_model,
-            data_idx,
-            status_visible=self.status_visible,
-            hierarchy_visible=self.hierarchy_visible,
-            search_term=self.txt_search.GetValue(),
-            filter_column=self.choice_filter_col.GetStringSelection(),
-        )
-        if not adjustment.needed:
-            return True
-
-        if adjustment.status is not None:
-            self.status_visible[adjustment.status] = True
-            button = self.status_toggle_buttons.get(adjustment.status)
-            if button is not None and not button.GetValue():
-                button.SetValue(True)
-        if adjustment.hierarchy:
-            self._clear_hierarchy_filters(refresh=False)
-        if adjustment.search:
-            self._filter_timer.Stop()
-            self.txt_search.ChangeValue("")
-
-        visible = data_idx in self._filtered_indices_for_controls()
-        self._refresh_grid_view()
-        return visible
-
     def _reveal_requirement(self, data_idx: int):
-        """Make a newly added row visible, clearing filters only if necessary."""
+        """Select a newly added row when it is already visible."""
 
-        self._ensure_row_visible(data_idx)
         if data_idx not in self.filtered_indices:
             return
         grid_r = self.filtered_indices.index(data_idx)
@@ -206,7 +176,7 @@ class EditorGridMixin:
                         self.grid.SetCellValue(grid_r, c_idx, val)
                         self._style_cell(grid_r, c_idx, col_name, val, status)
 
-            self._auto_stretch_columns()
+            self._autosize_rows_for_wrapped_text()
             if previous_idx is not None and previous_idx in self.filtered_indices:
                 grid_r = self.filtered_indices.index(previous_idx)
                 col = previous_col
@@ -244,9 +214,15 @@ class EditorGridMixin:
             self.display_columns, self.filtered_indices
         )
 
+    def _refresh_column_layout(self):
+        """Reflow column widths and wrapped row heights after a size change."""
+
+        self._auto_stretch_columns()
+        self._autosize_rows_for_wrapped_text()
+
     def _on_grid_resize(self, event):
         event.Skip()
-        wx.CallAfter(self._auto_stretch_columns)
+        wx.CallAfter(self._refresh_column_layout)
 
     def _update_status_bar(self):
         total = len(self.rows)
@@ -294,15 +270,13 @@ class EditorGridMixin:
         return self.filtered_indices[grid_r]
 
     def _after_cell_edit(self, data_idx: int, col_name: str):
-        """Refresh after an edit, keeping the edited row in view if possible."""
+        """Refresh after an edit without changing the active filters."""
 
         structural = col_name in ("id", "title", "status")
         if structural:
             self._refresh_grid_view()
-        if data_idx not in self.filtered_indices:
-            self._ensure_row_visible(data_idx)
-        elif not structural:
-            self._auto_stretch_columns()
+        else:
+            self._autosize_rows_for_wrapped_text()
 
     def _on_cell_changed(self, event):
         if self._suppress_cell_event:

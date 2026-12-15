@@ -214,7 +214,7 @@ class EditorTreeMixin:
                 self.splitter.Unsplit(self.tree_panel)
         self.mi_toggle_tree.Check(self.tree_visible)
         self.toolbar.ToggleTool(self.tool_toggle_tree.GetId(), self.tree_visible)
-        wx.CallAfter(self._auto_stretch_columns)
+        wx.CallAfter(self._refresh_column_layout)
 
     def _on_tree_sash_changed(self, event):
         if self.splitter.IsSplit():

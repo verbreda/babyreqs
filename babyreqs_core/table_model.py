@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from .common import BASE_COLUMNS, VIRTUAL_COLUMNS, Status
 from .model import Requirement, RequirementSet
@@ -127,83 +126,4 @@ class RequirementTableModel:
         return f"REQ-{max_num + 1:0{pad_width}d}"
 
 
-@dataclass(frozen=True)
-class FilterAdjustment:
-    """The smallest set of filter changes needed to reveal one row."""
-
-    status: str | None = None
-    hierarchy: bool = False
-    search: bool = False
-
-    @property
-    def needed(self) -> bool:
-        return self.status is not None or self.hierarchy or self.search
-
-
-def filters_hiding_row(
-    model: RequirementTableModel,
-    data_idx: int,
-    *,
-    status_visible: dict[str, bool],
-    hierarchy_visible: dict[str, bool],
-    search_term: str,
-    filter_column: str = "All Columns",
-    sort_column: str | None = None,
-    sort_ascending: bool = True,
-) -> FilterAdjustment:
-    """Return which filters, if any, hide ``data_idx`` from the current view.
-
-    Only the filters that actually exclude the row are reported so callers can
-    preserve unrelated search text, status toggles and hierarchy selections.
-    """
-
-    if not 0 <= data_idx < len(model.rows):
-        return FilterAdjustment()
-    visible = model.visible_indices(
-        status_visible=status_visible,
-        hierarchy_visible=hierarchy_visible,
-        search_term=search_term,
-        filter_column=filter_column,
-        sort_column=sort_column,
-        sort_ascending=sort_ascending,
-    )
-    if data_idx in visible:
-        return FilterAdjustment()
-
-    row = model.rows[data_idx]
-    status = model.status_key(row)
-    status_hidden = not status_visible.get(status, True)
-
-    show_roots = hierarchy_visible.get("Roots", False)
-    show_leaves = hierarchy_visible.get("Leaves", False)
-    is_root = not model.parents_of(row.id)
-    is_leaf = not model.children_of(row.id)
-    hierarchy_hidden = (show_roots or show_leaves) and not (
-        (show_roots and is_root) or (show_leaves and is_leaf)
-    )
-
-    search_hidden = False
-    if (search_term or "").strip():
-        all_statuses = {key: True for key in status_visible}
-        no_hierarchy = {key: False for key in hierarchy_visible}
-        search_hidden = data_idx not in model.visible_indices(
-            status_visible=all_statuses,
-            hierarchy_visible=no_hierarchy,
-            search_term=search_term,
-            filter_column=filter_column,
-            sort_column=sort_column,
-            sort_ascending=sort_ascending,
-        )
-
-    return FilterAdjustment(
-        status=status if status_hidden else None,
-        hierarchy=hierarchy_hidden,
-        search=search_hidden,
-    )
-
-
-__all__ = [
-    "FilterAdjustment",
-    "RequirementTableModel",
-    "filters_hiding_row",
-]
+__all__ = ["RequirementTableModel"]

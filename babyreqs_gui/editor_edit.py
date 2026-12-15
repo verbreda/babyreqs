@@ -94,7 +94,6 @@ class EditorEditMixin:
                 self.rows[data_idx].values[col_name] = new_val
                 self._set_dirty(True)
                 self._refresh_grid_view()
-                self._ensure_row_visible(data_idx)
         dlg.Destroy()
 
     def on_add_custom_column(self, event):
@@ -121,6 +120,7 @@ class EditorEditMixin:
         self._refresh_column_model()
         self._set_dirty(True)
         self._refresh_grid_view()
+        wx.CallAfter(self._refresh_column_layout)
 
     def on_remove_custom_column(self, event):
         if not self.repo_path:
@@ -152,6 +152,7 @@ class EditorEditMixin:
         self._refresh_column_model()
         self._set_dirty(True)
         self._refresh_grid_view()
+        wx.CallAfter(self._refresh_column_layout)
 
     def _has_path(self, start_code: str, target_code: str) -> bool:
         """Returns True if target_code is reachable from start_code following child -> parent edges."""
@@ -213,6 +214,5 @@ class EditorEditMixin:
                         self.parent_links.add((c_code, req_id))
                 self._set_dirty(True)
                 self._refresh_grid_view()
-                self._ensure_row_visible(data_idx)
         dlg.Destroy()
 

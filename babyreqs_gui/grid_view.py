@@ -124,7 +124,6 @@ class RequirementsGridView:
                 extra = (available - total) // num_cols
                 for c in range(num_cols):
                     grid.SetColSize(c, grid.GetColSize(c) + extra)
-        self.autosize_rows_for_wrapped_text(display_columns, filtered_indices)
 
     def autosize_rows_for_wrapped_text(self, display_columns, filtered_indices) -> None:
         grid = self.grid
