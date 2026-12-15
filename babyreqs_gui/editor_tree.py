@@ -188,8 +188,9 @@ class EditorTreeMixin:
         if 0 <= row < len(self.filtered_indices):
             self._syncing_selection = True
             try:
-                last_col = max(self.grid.GetNumberCols() - 1, 0)
-                self.grid.SelectBlock(row, 0, row, last_col, False)
+                if not self.grid.IsCellEditControlShown():
+                    last_col = max(self.grid.GetNumberCols() - 1, 0)
+                    self.grid.SelectBlock(row, 0, row, last_col, False)
                 self._select_tree_item(self.filtered_indices[row])
             finally:
                 self._syncing_selection = False

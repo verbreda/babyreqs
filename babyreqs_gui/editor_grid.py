@@ -138,6 +138,7 @@ class EditorGridMixin:
         if self.grid.IsCellEditControlShown():
             self.grid.SaveEditControlValue()
             self.grid.HideCellEditControl()
+        self._pending_cell_refresh = None
 
         previous_idx = self._get_selected_data_index()
         previous_col = self.grid.GetGridCursorCol() if self.grid.GetNumberRows() else -1
@@ -216,11 +217,57 @@ class EditorGridMixin:
             self.display_columns, self.filtered_indices
         )
 
-    def _refresh_column_layout(self):
-        """Reflow column widths and wrapped row heights after a size change."""
+    def _refresh_column_layout(self, force: bool = False):
+        """Reflow column widths and wrapped row heights after a size change.
 
-        self._auto_stretch_columns()
+        Widths are only recalculated when the grid's client width actually
+        changes (or ``force`` is set).  Editor and scrollbar visibility also
+        produce size events and must not resize the columns.
+        """
+
+        if self.grid.IsCellEditControlShown():
+            self._pending_column_layout = True
+            self._pending_column_force = self._pending_column_force or force
+            self._schedule_pending_flush()
+            return
+        width = self.grid.GetClientSize().GetWidth()
+        if force or self._last_grid_width != width:
+            self._last_grid_width = width
+            self._auto_stretch_columns()
         self._autosize_rows_for_wrapped_text()
+
+    def _on_grid_editor_hidden(self, event):
+        event.Skip()
+        wx.CallAfter(self._flush_pending_grid_work)
+
+    def _schedule_pending_flush(self):
+        if self._pending_flush_scheduled:
+            return
+        self._pending_flush_scheduled = True
+        wx.CallLater(200, self._check_pending_grid_work)
+
+    def _check_pending_grid_work(self):
+        self._pending_flush_scheduled = False
+        if self.grid.IsCellEditControlShown():
+            if self._pending_cell_refresh is not None or self._pending_column_layout:
+                self._schedule_pending_flush()
+            return
+        self._flush_pending_grid_work()
+
+    def _flush_pending_grid_work(self):
+        """Apply refreshes that were deferred while a cell editor was open."""
+
+        if self.grid.IsCellEditControlShown():
+            return
+        pending = self._pending_cell_refresh
+        self._pending_cell_refresh = None
+        if pending is not None:
+            self._after_cell_edit(*pending)
+        if self._pending_column_layout:
+            force = self._pending_column_force
+            self._pending_column_layout = False
+            self._pending_column_force = False
+            self._refresh_column_layout(force=force)
 
     def _on_grid_resize(self, event):
         event.Skip()
@@ -293,7 +340,6 @@ class EditorGridMixin:
                         self._get_cell_display_value(row, col_name),
                         status,
                     )
-                self._autosize_rows_for_wrapped_text()
             finally:
                 self._suppress_cell_event = False
 
@@ -303,6 +349,10 @@ class EditorGridMixin:
     def _after_cell_edit(self, data_idx: int, col_name: str):
         """Refresh after an edit without changing the active filters."""
 
+        if self.grid.IsCellEditControlShown():
+            self._pending_cell_refresh = (data_idx, col_name)
+            self._schedule_pending_flush()
+            return
         if col_name == "status":
             self._refresh_status_edit(data_idx)
         elif col_name in ("id", "title"):
@@ -326,7 +376,10 @@ class EditorGridMixin:
 
         self.rows[data_idx].values[col_name] = new_val
         status = self.rows[data_idx].values.get("status", "").strip()
-        self._style_cell(grid_r, c_idx, col_name, new_val, status)
+        # Replacing the status renderer/editor while the drop-down is open
+        # would close it; the deferred refresh repaints once editing ends.
+        if not self.grid.IsCellEditControlShown():
+            self._style_cell(grid_r, c_idx, col_name, new_val, status)
         self._set_dirty(True)
         self._update_status_bar()
         wx.CallAfter(self._after_cell_edit, data_idx, col_name)

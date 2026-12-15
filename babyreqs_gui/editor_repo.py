@@ -215,7 +215,7 @@ class EditorRepoMixin:
 
         self._set_dirty(False)
         self._refresh_grid_view()
-        wx.CallAfter(self._refresh_column_layout)
+        wx.CallAfter(self._refresh_column_layout, True)
 
         warnings = list(document.warnings)
         if warnings and show_warnings:
@@ -557,7 +557,7 @@ class EditorRepoMixin:
 
             self._set_dirty(True)
             self._refresh_grid_view()
-            wx.CallAfter(self._refresh_column_layout)
+            wx.CallAfter(self._refresh_column_layout, True)
             wx.MessageBox(
                 f"Imported {imported_count} requirement(s) into memory. "
                 f"Skipped {skipped_count} duplicate(s). Use Save and Commit to write files.",

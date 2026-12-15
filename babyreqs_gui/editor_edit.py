@@ -120,7 +120,7 @@ class EditorEditMixin:
         self._refresh_column_model()
         self._set_dirty(True)
         self._refresh_grid_view()
-        wx.CallAfter(self._refresh_column_layout)
+        wx.CallAfter(self._refresh_column_layout, True)
 
     def on_remove_custom_column(self, event):
         if not self.repo_path:
@@ -152,7 +152,7 @@ class EditorEditMixin:
         self._refresh_column_model()
         self._set_dirty(True)
         self._refresh_grid_view()
-        wx.CallAfter(self._refresh_column_layout)
+        wx.CallAfter(self._refresh_column_layout, True)
 
     def _has_path(self, start_code: str, target_code: str) -> bool:
         """Returns True if target_code is reachable from start_code following child -> parent edges."""

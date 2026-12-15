@@ -47,6 +47,7 @@ class RequirementsGridView:
 
         owner = self.owner
         grid.Bind(gridlib.EVT_GRID_CELL_CHANGED, owner._on_cell_changed)
+        grid.Bind(gridlib.EVT_GRID_EDITOR_HIDDEN, owner._on_grid_editor_hidden)
         grid.Bind(gridlib.EVT_GRID_LABEL_LEFT_CLICK, owner._on_header_click)
         grid.Bind(gridlib.EVT_GRID_CELL_LEFT_DCLICK, owner._on_cell_dclick)
         grid.Bind(gridlib.EVT_GRID_SELECT_CELL, owner._on_grid_select_cell)

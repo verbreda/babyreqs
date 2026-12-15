@@ -68,6 +68,17 @@ class EditorBaseMixin:
         self.sort_ascending: bool = True
         self.dirty: bool = False
         self._suppress_cell_event: bool = False
+        # Refreshes requested while a cell editor is open are deferred until the
+        # editor closes; repainting or rebuilding the grid mid-edit closes the
+        # editor (and its drop-down) out from under the user.
+        self._pending_cell_refresh: tuple[int, str] | None = None
+        self._pending_column_layout: bool = False
+        self._pending_column_force: bool = False
+        self._pending_flush_scheduled: bool = False
+        # Width used for the last column reflow.  Size events also fire when
+        # scrollbars or in-place editors appear; only real width changes should
+        # recalculate column widths.
+        self._last_grid_width: int | None = None
         self._md_cell_cache: OrderedDict[tuple[str, int, int, bool, bool], wx.Bitmap] = OrderedDict()
 
         self._init_ui()
