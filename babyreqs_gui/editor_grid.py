@@ -152,10 +152,12 @@ class EditorGridMixin:
         try:
             if self.grid.GetNumberRows() > 0:
                 self.grid.DeleteRows(0, self.grid.GetNumberRows())
-            if self.grid.GetNumberCols() > 0:
-                self.grid.DeleteCols(0, self.grid.GetNumberCols())
-
-            self.grid.AppendCols(len(self.display_columns))
+            # Keep existing columns so user-adjusted widths survive refreshes.
+            # Only rebuild them when the column set actually changes.
+            if self.grid.GetNumberCols() != len(self.display_columns):
+                if self.grid.GetNumberCols() > 0:
+                    self.grid.DeleteCols(0, self.grid.GetNumberCols())
+                self.grid.AppendCols(len(self.display_columns))
             for c_idx, col_name in enumerate(self.display_columns):
                 label = (
                     "Parents"
@@ -177,6 +179,7 @@ class EditorGridMixin:
                         self._style_cell(grid_r, c_idx, col_name, val, status)
 
             self._autosize_rows_for_wrapped_text()
+            self.grid.Scroll(*previous_view)
             if previous_idx is not None and previous_idx in self.filtered_indices:
                 grid_r = self.filtered_indices.index(previous_idx)
                 col = previous_col
@@ -186,7 +189,6 @@ class EditorGridMixin:
                 if previous_selection:
                     self.grid.SelectRow(grid_r, True)
                 self.grid.MakeCellVisible(grid_r, col)
-            self.grid.Scroll(*previous_view)
         finally:
             self.grid.EndBatch()
             self._suppress_cell_event = False
@@ -269,11 +271,41 @@ class EditorGridMixin:
             return None
         return self.filtered_indices[grid_r]
 
+    def _refresh_status_edit(self, data_idx: int):
+        """Repaint a status edit in place when filtering and ordering are unchanged."""
+
+        new_indices = self._filtered_indices_for_controls()
+        if new_indices != self.filtered_indices:
+            self._refresh_grid_view()
+            return
+
+        if data_idx in self.filtered_indices:
+            grid_r = self.filtered_indices.index(data_idx)
+            row = self.rows[data_idx]
+            status = row.values.get("status", "").strip()
+            self._suppress_cell_event = True
+            try:
+                for c_idx, col_name in enumerate(self.display_columns):
+                    self._style_cell(
+                        grid_r,
+                        c_idx,
+                        col_name,
+                        self._get_cell_display_value(row, col_name),
+                        status,
+                    )
+                self._autosize_rows_for_wrapped_text()
+            finally:
+                self._suppress_cell_event = False
+
+        self._refresh_tree_view()
+        self._update_status_bar()
+
     def _after_cell_edit(self, data_idx: int, col_name: str):
         """Refresh after an edit without changing the active filters."""
 
-        structural = col_name in ("id", "title", "status")
-        if structural:
+        if col_name == "status":
+            self._refresh_status_edit(data_idx)
+        elif col_name in ("id", "title"):
             self._refresh_grid_view()
         else:
             self._autosize_rows_for_wrapped_text()
