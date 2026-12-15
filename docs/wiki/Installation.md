@@ -51,12 +51,27 @@ pip install -e ".[gui,math,dev]"
 
 PyPI publishes no wxPython wheels for Linux, so pip may compile wxWidgets from
 source and require GTK development headers (`libgtk-3-dev`). Prefer the bundle,
-or install the project's prebuilt wheel first:
+or install the prebuilt wheel for your Ubuntu release first:
 
 ```bash
-pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"
-pip install "babyreqs[gui]"
+# Ubuntu 24.04
+python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"
+
+# Ubuntu 20.04, including WSL
+python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-20.04 "wxPython==4.2.2"
+
+python3 -m pip install "babyreqs[gui]"
 ```
+
+Use the wheel that matches your Ubuntu release. A 24.04 wheel or an older
+distro wxPython on Ubuntu 20.04/WSL can render Markdown tables incorrectly in
+grid cells. Confirm the active version with:
+
+```bash
+python3 -c "import wx; print(wx.version())"
+```
+
+It should report wxPython 4.2 or newer.
 
 ## Verify the install
 

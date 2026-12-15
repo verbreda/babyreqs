@@ -14,6 +14,17 @@ A headless `babyreqs-cli` command is also available for validation, listing and
 exporting repositories without starting the GUI. See the project README for
 installation options, including prebuilt bundles.
 
+**Ubuntu 20.04 / WSL:** if Markdown tables render as raw pipes or cells lose
+their formatting, install the Ubuntu 20.04 wxPython 4.2 wheel, then reinstall
+babyreqs:
+
+```bash
+python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-20.04 "wxPython==4.2.2"
+python3 -m pip install -U "babyreqs[gui]"
+```
+
+The Ubuntu 24.04 wheel or bundle is not suitable on Ubuntu 20.04.
+
 ## Repository file format
 Each requirement file is a YAML mapping with requirement fields.
 

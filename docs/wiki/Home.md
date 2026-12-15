@@ -25,7 +25,7 @@ PlantUML diagrams rendered in the grid.*
 - [[User Guide]] — grid, hierarchy, editing, filters, saving and export
 - [[File Format]] — `REQ-*.yaml`, `title.yaml`, custom columns and ids
 - [[CLI Reference]] — `babyreqs-cli` commands and exit codes
-- [[Troubleshooting]] — wxPython, GTK, PlantUML, math and macOS bundles
+- [[Troubleshooting]] — wxPython, GTK, Markdown tables on Ubuntu 20.04/WSL, PlantUML, math and macOS bundles
 - [[Development]] — tests, packaging, releasing and project layout
 
 ## At a glance

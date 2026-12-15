@@ -101,13 +101,19 @@ pip install -e ".[gui,math,dev]"
 
 > **Linux note:** PyPI publishes no wxPython wheels for Linux, so
 > `pip install "babyreqs[gui]"` may compile wxWidgets and needs GTK development
-> headers (`libgtk-3-dev`). Prefer the prebuilt bundle, or install wxPython from
-> the project's wheel directory first:
+> headers (`libgtk-3-dev`). Prefer the prebuilt bundle, or install the prebuilt
+> wheel that matches your Ubuntu release first:
 >
-> ```bash
-> pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"
-> pip install "babyreqs[gui]"
-> ```
+> | Ubuntu | Install wxPython first |
+> | --- | --- |
+> | 24.04 | `python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"` |
+> | 20.04 (including WSL) | `python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-20.04 "wxPython==4.2.2"` |
+>
+> Then install the application with `python3 -m pip install "babyreqs[gui]"`.
+> Using a wheel for the wrong Ubuntu release, or an older distro wxPython, can
+> make Markdown tables render incorrectly in grid cells even when the Markdown
+> parser itself is fixed. Check with `python3 -c "import wx; print(wx.version())"`
+> and use wxPython 4.2 or newer.
 
 ## Quick start
 
@@ -256,6 +262,12 @@ otherwise.
 - **wxPython build failure on Linux** — no manylinux wheels exist, so pip tried
   to compile. Install the prebuilt wheel (see the Linux note above) or use the
   standalone Linux bundle.
+- **Markdown tables or formatting render incorrectly on Ubuntu 20.04/WSL** —
+  this is usually a wxPython/wxHTML mismatch, not a Markdown parser problem.
+  First confirm you are running `babyreqs` 0.3.1 or newer, then install the
+  Ubuntu 20.04 wxPython 4.2 wheel from the Linux note above and reinstall with
+  `python3 -m pip install -U "babyreqs[gui]"`. Check the active version with
+  `python3 -c "import wx; print(wx.version())"`.
 - **Linux bundle does not start** — install GTK3 (`libgtk-3-0`) and the usual
   desktop libraries; the bundle is built against Ubuntu 24.04.
 - **macOS says the app is damaged or from an unidentified developer** —

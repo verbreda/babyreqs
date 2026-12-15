@@ -1,5 +1,29 @@
 # Troubleshooting
 
+## Markdown tables render incorrectly on Ubuntu 20.04 or WSL
+
+Symptoms include tables appearing as raw pipes, inline bold/links/code missing
+inside cells, or table rows clipped in the grid. The Markdown parser is usually
+fine; the GTK/wxPython build is what renders tables in the editor.
+
+1. Confirm you are running `babyreqs` 0.3.1 or newer. The table fix is not in
+   earlier releases.
+2. Install the wxPython wheel that matches Ubuntu 20.04:
+
+   ```bash
+   python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-20.04 "wxPython==4.2.2"
+   python3 -m pip install -U "babyreqs[gui]"
+   ```
+
+3. Confirm the active version:
+
+   ```bash
+   python3 -c "import wx; print(wx.version())"
+   ```
+
+Do not use the Ubuntu 24.04 wheel on Ubuntu 20.04/WSL. The 24.04 Linux bundle
+is also built against newer system libraries and is not recommended there.
+
 ## wxPython fails to build on Linux
 
 Symptoms: pip logs `configure: error: Package requirements (gtk+-3.0) were not
@@ -12,11 +36,17 @@ wxWidgets. Either install the development headers:
 sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libjpeg-dev libtiff-dev libsdl2-dev
 ```
 
-or use the prebuilt wheel published by the wxPython project:
+or use the prebuilt wheel published by the wxPython project for your Ubuntu
+release:
 
 ```bash
-pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"
-pip install "babyreqs[gui]"
+# Ubuntu 24.04
+python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 "wxPython==4.2.2"
+
+# Ubuntu 20.04, including WSL
+python3 -m pip install --find-links https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-20.04 "wxPython==4.2.2"
+
+python3 -m pip install "babyreqs[gui]"
 ```
 
 The easiest option is the prebuilt Linux bundle from the Releases page.
