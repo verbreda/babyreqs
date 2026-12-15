@@ -94,21 +94,74 @@ class EditorGridMixin:
             if button is not None and bool(button.GetValue()) != visible:
                 button.SetValue(visible)
 
+    def _filtered_indices_for_controls(
+        self,
+        *,
+        status_visible: dict[str, bool] | None = None,
+        hierarchy_visible: dict[str, bool] | None = None,
+        search_term: str | None = None,
+    ) -> list[int]:
+        """Compute visible rows from the current filter controls and row data."""
+
+        sort_column = None
+        if self.sort_col_idx is not None and 0 <= self.sort_col_idx < len(self.display_columns):
+            sort_column = self.display_columns[self.sort_col_idx]
+        return self.table_model.visible_indices(
+            status_visible=self.status_visible if status_visible is None else status_visible,
+            hierarchy_visible=(
+                self.hierarchy_visible if hierarchy_visible is None else hierarchy_visible
+            ),
+            search_term=self.txt_search.GetValue() if search_term is None else search_term,
+            filter_column=self.choice_filter_col.GetStringSelection(),
+            sort_column=sort_column,
+            sort_ascending=self.sort_ascending,
+        )
+
+    def _ensure_row_visible(self, data_idx: int) -> bool:
+        """Clear only the filters that hide ``data_idx``; keep the rest intact."""
+
+        if not 0 <= data_idx < len(self.rows):
+            return False
+        if data_idx in self._filtered_indices_for_controls():
+            return True
+
+        row = self.rows[data_idx]
+        if not self._is_row_status_visible(row):
+            status = self._status_key(row)
+            self.status_visible[status] = True
+            button = self.status_toggle_buttons.get(status)
+            if button is not None and not button.GetValue():
+                button.SetValue(True)
+
+        show_roots = self.hierarchy_visible.get("Roots", False)
+        show_leaves = self.hierarchy_visible.get("Leaves", False)
+        is_root = not self.table_model.parents_of(row.id)
+        is_leaf = not self.table_model.children_of(row.id)
+        blocked_by_hierarchy = (show_roots or show_leaves) and not (
+            (show_roots and is_root) or (show_leaves and is_leaf)
+        )
+        no_hierarchy = {name: False for name in self.hierarchy_visible}
+        all_status = {status: True for status in self.status_visible}
+        blocked_by_search = bool(self.txt_search.GetValue().strip()) and (
+            data_idx not in self._filtered_indices_for_controls(
+                status_visible=all_status, hierarchy_visible=no_hierarchy
+            )
+        )
+
+        if blocked_by_hierarchy:
+            self._clear_hierarchy_filters(refresh=False)
+        if blocked_by_search:
+            self._filter_timer.Stop()
+            self.txt_search.ChangeValue("")
+
+        visible = data_idx in self._filtered_indices_for_controls()
+        self._refresh_grid_view()
+        return visible
+
     def _reveal_requirement(self, data_idx: int):
         """Make a newly added row visible, clearing filters only if necessary."""
-        if data_idx not in self.filtered_indices:
-            if not self._is_row_status_visible(self.rows[data_idx]):
-                self._set_status_visible(self._status_key(self.rows[data_idx]), True)
-            if data_idx not in self.filtered_indices and any(
-                self.hierarchy_visible.values()
-            ):
-                self._clear_hierarchy_filters()
-            if data_idx not in self.filtered_indices:
-                self._filter_timer.Stop()
-                self.txt_search.ChangeValue("")
-                self.choice_filter_col.SetSelection(0)
-                self._refresh_grid_view()
 
+        self._ensure_row_visible(data_idx)
         if data_idx not in self.filtered_indices:
             return
         grid_r = self.filtered_indices.index(data_idx)
@@ -134,17 +187,7 @@ class EditorGridMixin:
         previous_view = self.grid.GetViewStart()
 
         self._md_cell_cache.clear()
-        sort_column = None
-        if self.sort_col_idx is not None and 0 <= self.sort_col_idx < len(self.display_columns):
-            sort_column = self.display_columns[self.sort_col_idx]
-        self.filtered_indices = self.table_model.visible_indices(
-            status_visible=self.status_visible,
-            hierarchy_visible=self.hierarchy_visible,
-            search_term=self.txt_search.GetValue(),
-            filter_column=self.choice_filter_col.GetStringSelection(),
-            sort_column=sort_column,
-            sort_ascending=self.sort_ascending,
-        )
+        self.filtered_indices = self._filtered_indices_for_controls()
 
         self._suppress_cell_event = True
         self.grid.BeginBatch()
@@ -262,6 +305,17 @@ class EditorGridMixin:
             return None
         return self.filtered_indices[grid_r]
 
+    def _after_cell_edit(self, data_idx: int, col_name: str):
+        """Refresh after an edit, keeping the edited row in view if possible."""
+
+        structural = col_name in ("id", "title", "status")
+        if structural:
+            self._refresh_grid_view()
+        if data_idx not in self.filtered_indices:
+            self._ensure_row_visible(data_idx)
+        elif not structural:
+            self._auto_stretch_columns()
+
     def _on_cell_changed(self, event):
         if self._suppress_cell_event:
             return
@@ -281,10 +335,7 @@ class EditorGridMixin:
         self._style_cell(grid_r, c_idx, col_name, new_val, status)
         self._set_dirty(True)
         self._update_status_bar()
-        if col_name in ("id", "title", "status"):
-            wx.CallAfter(self._refresh_grid_view)
-        else:
-            wx.CallAfter(self._auto_stretch_columns)
+        wx.CallAfter(self._after_cell_edit, data_idx, col_name)
 
     def _on_header_click(self, event):
         col = event.GetCol()

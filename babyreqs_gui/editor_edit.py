@@ -94,6 +94,7 @@ class EditorEditMixin:
                 self.rows[data_idx].values[col_name] = new_val
                 self._set_dirty(True)
                 self._refresh_grid_view()
+                self._ensure_row_visible(data_idx)
         dlg.Destroy()
 
     def on_add_custom_column(self, event):
@@ -212,5 +213,6 @@ class EditorEditMixin:
                         self.parent_links.add((c_code, req_id))
                 self._set_dirty(True)
                 self._refresh_grid_view()
+                self._ensure_row_visible(data_idx)
         dlg.Destroy()
 

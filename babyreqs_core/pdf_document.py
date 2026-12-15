@@ -9,6 +9,7 @@ from .markdown_model import (
     CodeBlock,
     HeadingBlock,
     HorizontalRuleBlock,
+    InlineToken,
     ListBlock,
     MathBlock,
     ParagraphBlock,
@@ -297,26 +298,56 @@ class _PdfDocument:
             return
         available = max_right - x
         col_width = min(180.0, available / columns)
-        rows = [block.header] + block.rows
-        for row_index, row in enumerate(rows):
-            lines = [
-                _pdf_wrap_text(cell, col_width - 8, size * 0.9, bold=(row_index == 0))
-                for cell in row
-            ]
-            height = max(len(cell_lines) for cell_lines in lines) * size * 1.25 + 4
+        cell_size = size * 0.9
+        header_tokens = block.header_tokens or [[] for _ in block.header]
+        rows: list[tuple[list[str], list[list[InlineToken]], bool]] = [
+            (block.header, header_tokens, True)
+        ]
+        for row_index, row in enumerate(block.rows):
+            tokens = (
+                block.row_tokens[row_index]
+                if row_index < len(block.row_tokens)
+                else [[] for _ in row]
+            )
+            rows.append((row, tokens, False))
+
+        for cells, tokens_for_row, is_header in rows:
+            base_font = "F2" if is_header else "F1"
+            lines = []
+            for column, cell in enumerate(cells):
+                tokens = (
+                    tokens_for_row[column]
+                    if column < len(tokens_for_row)
+                    else []
+                )
+                if tokens:
+                    runs = _tokens_to_runs(tokens, cell_size, colour, base_font=base_font)
+                else:
+                    runs = [StyledRun(cell, base_font, colour)]
+                lines.append(_wrap_runs(runs, col_width - 8, cell_size))
+            height = max(len(cell_lines) for cell_lines in lines) * cell_size * 1.25 + 4
             self._ensure_space(height + 4)
             row_y = self.y
             for column, cell_lines in enumerate(lines):
                 cell_x = x + column * col_width
-                for line_index, line in enumerate(cell_lines):
-                    self._draw(
-                        line,
-                        cell_x + 4,
-                        row_y - size * 1.1 * (line_index + 1),
-                        size * 0.9,
-                        font="F2" if row_index == 0 else "F1",
-                        colour=colour,
-                    )
+                for line_index, runs in enumerate(cell_lines):
+                    run_x = cell_x + 4
+                    run_y = row_y - cell_size * 1.1 * (line_index + 1)
+                    for run in runs:
+                        font = run.font if run.font in _FONT_KEYS else "F1"
+                        run_size = cell_size * run.size_scale
+                        width = _run_width(run, cell_size)
+                        if run.image_path:
+                            self._place_image(
+                                run.image_path, run_x, run_y + run_size * 0.2, run_size * 1.15
+                            )
+                        else:
+                            self._draw(run.text, run_x, run_y, run_size, font=font, colour=run.colour)
+                            if run.url:
+                                self.add_external_link(
+                                    run.url, run_x, run_y - 2, run_x + width, run_y + run_size
+                                )
+                        run_x += width
             self.current_page["content"].append(
                 f"0.80 0.80 0.80 RG {x:.2f} {row_y - height:.2f} m "
                 f"{x + columns * col_width:.2f} {row_y - height:.2f} l S"

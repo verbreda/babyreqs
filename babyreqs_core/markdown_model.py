@@ -174,6 +174,10 @@ class TableBlock(Block):
     kind: ClassVar[str] = "table"
     header: list[str] = field(default_factory=list)
     rows: list[list[str]] = field(default_factory=list)
+    # Parsed inline content for each cell.  Renderers prefer these over the raw
+    # strings so formatting inside table cells works everywhere.
+    header_tokens: list[list[InlineToken]] = field(default_factory=list)
+    row_tokens: list[list[list[InlineToken]]] = field(default_factory=list)
 
     def accept(self, visitor):
         return visitor.visit_table(self)

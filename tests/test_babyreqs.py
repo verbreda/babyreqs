@@ -14,11 +14,17 @@ from unittest.mock import patch
 
 import yaml
 
+from babyreqs_gui.editor_grid import EditorGridMixin
+from babyreqs_gui.models import RequirementTableModel
+
 from babyreqs_core import (
     DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
     CommitResult,
+    Requirement,
+    RequirementSet,
     RequirementWriteTransaction,
+    Status,
     _build_requirements_pdf,
     _build_write_plan,
     _initialize_repository,
@@ -433,6 +439,32 @@ class MarkdownTests(unittest.TestCase):
         self.assertIn("<ul", html_output)
         self.assertIn("x^2", markdown_to_plain(text))
 
+    def test_table_cells_render_inline_markdown(self):
+        text = (
+            "| Title | Description |\n"
+            "|---|---|\n"
+            "| **Bold** | `code` and [link](https://example.com) |\n"
+            "| Escaped \\| pipe | ~~gone~~ and \\*literal\\* |\n"
+        )
+        table = next(block for block in parse_markdown(text) if block.kind == "table")
+        self.assertEqual(table.header, ["Title", "Description"])
+        self.assertEqual(len(table.header_tokens), 2)
+        self.assertEqual(len(table.row_tokens), 2)
+
+        html_output = render_markdown_html(text)
+        self.assertIn("<th>Title</th>", html_output)
+        self.assertIn("<b>Bold</b>", html_output)
+        self.assertIn("<code>code</code>", html_output)
+        self.assertIn('<a href="https://example.com">link</a>', html_output)
+        self.assertIn("Escaped | pipe", html_output)
+        self.assertNotIn("**Bold**", html_output)
+        self.assertNotIn("~~gone~~", html_output)
+
+        plain = markdown_to_plain(text)
+        self.assertIn("Bold | code and link", plain)
+        self.assertIn("gone and *literal*", plain)
+        self.assertNotIn("**", plain)
+
     def test_plantuml_is_rendered_locally(self):
         command = _fake_plantuml_command(self.base)
         with patch.object(markdown, "configured_plantuml_command", return_value=command):
@@ -492,6 +524,24 @@ class PdfTests(unittest.TestCase):
                 self.assertIn(b"/Subtype /Image", data)
                 # Requirement titles must not be dropped from headings/TOC.
                 self.assertIn(b"REQ-001 - Demo requirement", data)
+
+    def test_pdf_renders_inline_markdown_in_table_cells(self):
+        with tempfile.TemporaryDirectory() as directory:
+            document = _PdfDocument()
+            document.add_markdown(
+                "| Title | Description |\n"
+                "|---|---|\n"
+                "| **Bold** | `code` and [link](https://example.com) |\n"
+            )
+            output = Path(directory) / "table.pdf"
+            document.save(str(output))
+
+            data = output.read_bytes()
+            self.assertIn(b"Title", data)
+            self.assertIn(b"Bold", data)
+            self.assertIn(b"code", data)
+            self.assertIn(b"link", data)
+            self.assertNotIn(b"**Bold**", data)
 
     def test_pdf_title_page_uses_title_yaml(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -607,6 +657,124 @@ class CliTests(unittest.TestCase):
             self.assertEqual(exported.returncode, 0, exported.stderr)
             self.assertTrue(csv_path.exists())
             self.assertTrue(pdf_path.read_bytes().startswith(b"%PDF-1.4"))
+
+
+class _FakeChoice:
+    def __init__(self, value: str = ""):
+        self.value = value
+
+    def GetValue(self) -> str:
+        return self.value
+
+    def GetStringSelection(self) -> str:
+        return self.value
+
+    def ChangeValue(self, value: str) -> None:
+        self.value = value
+
+
+class _FakeTimer:
+    def Stop(self) -> None:
+        pass
+
+
+class _FilterHarness:
+    """Minimal stand-in for the wx editor used to exercise filter helpers."""
+
+    _filtered_indices_for_controls = EditorGridMixin._filtered_indices_for_controls
+    _ensure_row_visible = EditorGridMixin._ensure_row_visible
+    _is_row_status_visible = EditorGridMixin._is_row_status_visible
+    _status_key = EditorGridMixin._status_key
+    _clear_hierarchy_filters = EditorGridMixin._clear_hierarchy_filters
+    _set_hierarchy_visible = EditorGridMixin._set_hierarchy_visible
+
+    def __init__(self, rows, parent_links=()):
+        document = RequirementSet(requirements=rows, parent_links=set(parent_links))
+        self.rows = document.requirements
+        self.table_model = RequirementTableModel(document)
+        self.display_columns = self.table_model.display_columns
+        self.status_visible = {status.value: True for status in Status}
+        self.hierarchy_visible = {"Roots": False, "Leaves": False}
+        self.status_toggle_buttons: dict = {}
+        self.hierarchy_toggle_buttons: dict = {}
+        self.txt_search = _FakeChoice()
+        self.choice_filter_col = _FakeChoice("All Columns")
+        self.sort_col_idx = None
+        self.sort_ascending = True
+        self._filter_timer = _FakeTimer()
+        self.filtered_indices: list[int] = []
+        self.refresh_count = 0
+        self._refresh_grid_view()
+
+    def _refresh_grid_view(self) -> None:
+        self.refresh_count += 1
+        self.filtered_indices = self._filtered_indices_for_controls()
+
+
+class FilterEditTests(unittest.TestCase):
+    @staticmethod
+    def _row(req_id: str, title: str, status: str = "Active") -> Requirement:
+        return Requirement.from_values(
+            {"id": req_id, "title": title, "status": status}
+        )
+
+    def test_edit_that_breaks_search_only_clears_search(self):
+        harness = _FilterHarness([self._row("REQ-001", "alpha"), self._row("REQ-002", "beta")])
+        harness.choice_filter_col.value = "title"
+        harness.txt_search.value = "alpha"
+        harness.status_visible["Deleted"] = False
+        harness.hierarchy_visible["Roots"] = True
+        harness._refresh_grid_view()
+        self.assertEqual(harness.filtered_indices, [0])
+
+        # Simulate the user editing the title so the search no longer matches.
+        harness.rows[0].values["title"] = "gamma"
+        self.assertTrue(harness._ensure_row_visible(0))
+
+        self.assertEqual(harness.txt_search.GetValue(), "")
+        self.assertEqual(harness.choice_filter_col.GetStringSelection(), "title")
+        self.assertFalse(harness.status_visible["Deleted"])
+        self.assertTrue(harness.hierarchy_visible["Roots"])
+        self.assertIn(0, harness.filtered_indices)
+
+    def test_edit_that_breaks_status_only_reenables_that_status(self):
+        harness = _FilterHarness([self._row("REQ-001", "alpha", "Deleted")])
+        harness.status_visible["Deleted"] = False
+        harness.hierarchy_visible["Leaves"] = True
+        harness.txt_search.value = "REQ"
+        harness._refresh_grid_view()
+        self.assertEqual(harness.filtered_indices, [])
+
+        self.assertTrue(harness._ensure_row_visible(0))
+        self.assertTrue(harness.status_visible["Deleted"])
+        self.assertEqual(harness.txt_search.GetValue(), "REQ")
+        self.assertTrue(harness.hierarchy_visible["Leaves"])
+        self.assertEqual(harness.filtered_indices, [0])
+
+    def test_edit_that_breaks_hierarchy_only_clears_hierarchy_filters(self):
+        harness = _FilterHarness(
+            [self._row("REQ-001", "parent"), self._row("REQ-002", "child")],
+            parent_links={("REQ-002", "REQ-001")},
+        )
+        harness.hierarchy_visible["Roots"] = True
+        harness.txt_search.value = "REQ"
+        harness._refresh_grid_view()
+        self.assertEqual(harness.filtered_indices, [0])
+
+        self.assertTrue(harness._ensure_row_visible(1))
+        self.assertFalse(harness.hierarchy_visible["Roots"])
+        self.assertEqual(harness.txt_search.GetValue(), "REQ")
+        self.assertIn(1, harness.filtered_indices)
+
+    def test_visible_row_does_not_change_filters(self):
+        harness = _FilterHarness([self._row("REQ-001", "alpha")])
+        harness.txt_search.value = "alpha"
+        harness._refresh_grid_view()
+        before = harness.refresh_count
+
+        self.assertTrue(harness._ensure_row_visible(0))
+        self.assertEqual(harness.txt_search.GetValue(), "alpha")
+        self.assertEqual(harness.refresh_count, before)
 
 
 if __name__ == "__main__":

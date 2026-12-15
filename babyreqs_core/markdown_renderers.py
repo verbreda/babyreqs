@@ -150,11 +150,39 @@ class HtmlRenderer:
             f"<pre><code>{source}</code></pre></div>"
         )
 
+    def _table_cell(self, tokens: list[InlineToken] | None, text: str, tag: str) -> str:
+        if tokens is not None:
+            content = self.render_tokens(tokens)
+        else:
+            content = html.escape(text).replace("\n", "<br>")
+        return f"<{tag}>{content}</{tag}>"
+
     def visit_table(self, block: TableBlock) -> str:
-        header = "".join(f"<th>{html.escape(cell)}</th>" for cell in block.header)
+        header = "".join(
+            self._table_cell(
+                block.header_tokens[index] if index < len(block.header_tokens) else None,
+                cell,
+                "th",
+            )
+            for index, cell in enumerate(block.header)
+        )
         rows = "".join(
-            "<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>"
-            for row in block.rows
+            "<tr>"
+            + "".join(
+                self._table_cell(
+                    (
+                        block.row_tokens[row_index][column]
+                        if row_index < len(block.row_tokens)
+                        and column < len(block.row_tokens[row_index])
+                        else None
+                    ),
+                    cell,
+                    "td",
+                )
+                for column, cell in enumerate(row)
+            )
+            + "</tr>"
+            for row_index, row in enumerate(block.rows)
         )
         return (
             '<table border="1" cellpadding="3" cellspacing="0" '
@@ -225,9 +253,34 @@ class PlainRenderer:
     def visit_plantuml(self, block: PlantUmlBlock) -> str:
         return "[PlantUML diagram]"
 
+    def _table_cell(self, tokens: list[InlineToken] | None, text: str) -> str:
+        rendered = self.render_tokens(tokens) if tokens is not None else text
+        return " ".join(rendered.splitlines())
+
     def visit_table(self, block: TableBlock) -> str:
-        lines = [" | ".join(block.header)]
-        lines.extend(" | ".join(row) for row in block.rows)
+        lines = [
+            " | ".join(
+                self._table_cell(
+                    block.header_tokens[index]
+                    if index < len(block.header_tokens)
+                    else None,
+                    cell,
+                )
+                for index, cell in enumerate(block.header)
+            )
+        ]
+        for row_index, row in enumerate(block.rows):
+            tokens_for_row = (
+                block.row_tokens[row_index]
+                if row_index < len(block.row_tokens)
+                else [None] * len(row)
+            )
+            lines.append(
+                " | ".join(
+                    self._table_cell(tokens, cell)
+                    for tokens, cell in zip(tokens_for_row, row)
+                )
+            )
         return "\n".join(lines)
 
     def visit_horizontal_rule(self, block: HorizontalRuleBlock) -> str:

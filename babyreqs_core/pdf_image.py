@@ -161,11 +161,12 @@ def load_png(path: str) -> PngImage:
 class _PdfRunVisitor:
     """Turn inline tokens into styled text runs for the PDF writer."""
 
-    def __init__(self, size: float, colour: str | None):
+    def __init__(self, size: float, colour: str | None, base_font: str = "F1"):
         self.size = size
         self.colour = colour
         self.runs: list[StyledRun] = []
-        self._font = "F1"
+        self._font = base_font
+        self.base_font = base_font
         self._colour = colour
 
     def render(self, tokens: list[InlineToken]) -> list[StyledRun]:
@@ -243,8 +244,13 @@ class _PdfRunVisitor:
             )
 
 
-def _tokens_to_runs(tokens: list[InlineToken], size: float, colour: str | None) -> list[StyledRun]:
-    return _PdfRunVisitor(size, colour).render(tokens)
+def _tokens_to_runs(
+    tokens: list[InlineToken],
+    size: float,
+    colour: str | None,
+    base_font: str = "F1",
+) -> list[StyledRun]:
+    return _PdfRunVisitor(size, colour, base_font=base_font).render(tokens)
 
 
 def _wrap_runs(runs: list[StyledRun], max_width: float, size: float, no_wrap: bool = False) -> list[list[StyledRun]]:

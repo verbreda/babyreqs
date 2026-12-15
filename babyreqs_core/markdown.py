@@ -90,7 +90,8 @@ class RenderContext:
 DEFAULT_CONTEXT = RenderContext()
 
 _INLINE_RE = re.compile(
-    r"(?P<code>`[^`]+`)"
+    r"(?P<escape>\\[^\w\s])"
+    r"|(?P<code>`[^`]+`)"
     r"|(?P<math>\$\$(?P<displayformula>.+?)\$\$|\$(?P<inlineformula>[^$\n]+?)\$)"
     r"|(?P<image>!\[(?P<imagetext>[^\]]*)\]\((?P<imageurl>[^)\s]+)[^)]*\))"
     r"|(?P<link>\[(?P<linktext>[^\]]+)\]\((?P<linkurl>[^)\s]+)[^)]*\))"
@@ -266,7 +267,9 @@ def parse_inline(text: str, context: "RenderContext | None" = None) -> list[Inli
             break
         append_text(source[position : match.start()])
 
-        if match.group("code") is not None:
+        if match.group("escape") is not None:
+            append_text(match.group("escape")[1])
+        elif match.group("code") is not None:
             tokens.append(CodeToken(match.group("code")[1:-1]))
         elif match.group("math") is not None:
             formula = match.group("displayformula") or match.group("inlineformula") or ""
@@ -378,13 +381,59 @@ def _parse_list(lines: list[str], start: int, match, context=None) -> tuple[Bloc
     return block, index
 
 
+def _ends_with_unescaped_pipe(text: str) -> bool:
+    if not text.endswith("|"):
+        return False
+    backslashes = 0
+    for char in reversed(text[:-1]):
+        if char != "\\":
+            break
+        backslashes += 1
+    return backslashes % 2 == 0
+
+
 def _split_table_row(line: str) -> list[str]:
+    """Split a table row, keeping escaped pipes and pipes inside code spans."""
+
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
+    if _ends_with_unescaped_pipe(stripped):
         stripped = stripped[:-1]
-    return [cell.strip() for cell in stripped.split("|")]
+
+    cells: list[str] = []
+    current: list[str] = []
+    code_delimiter = ""
+    index = 0
+    while index < len(stripped):
+        char = stripped[index]
+        if char == "\\" and index + 1 < len(stripped):
+            # Keep the escape for parse_inline, which turns it into a literal.
+            current.append(char)
+            current.append(stripped[index + 1])
+            index += 2
+            continue
+        if char == "`":
+            end = index
+            while end < len(stripped) and stripped[end] == "`":
+                end += 1
+            delimiter = stripped[index:end]
+            if code_delimiter and delimiter == code_delimiter:
+                code_delimiter = ""
+            elif not code_delimiter:
+                code_delimiter = delimiter
+            current.append(delimiter)
+            index = end
+            continue
+        if char == "|" and not code_delimiter:
+            cells.append("".join(current).strip())
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    cells.append("".join(current).strip())
+    return cells
 
 
 def parse_markdown(text: str, context: "RenderContext | None" = None) -> list[Block]:
@@ -503,7 +552,16 @@ def parse_markdown(text: str, context: "RenderContext | None" = None) -> list[Bl
             while index < len(lines) and lines[index].strip() and "|" in lines[index]:
                 rows.append(_split_table_row(lines[index]))
                 index += 1
-            blocks.append(TableBlock(header=header, rows=rows))
+            blocks.append(
+                TableBlock(
+                    header=header,
+                    rows=rows,
+                    header_tokens=[parse_inline(cell, context) for cell in header],
+                    row_tokens=[
+                        [parse_inline(cell, context) for cell in row] for row in rows
+                    ],
+                )
+            )
             continue
 
         setext = _SETEXT_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
