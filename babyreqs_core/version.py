@@ -15,7 +15,7 @@ DESCRIPTION = (
 )
 
 # Keep in sync with ``project.version`` in pyproject.toml.
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 __version__ = VERSION
 
 __all__ = ["APP_NAME", "DESCRIPTION", "VERSION", "__version__"]
