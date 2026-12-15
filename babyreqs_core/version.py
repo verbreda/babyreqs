@@ -16,7 +16,7 @@ DESCRIPTION = (
 )
 
 # Keep in sync with ``project.version`` in pyproject.toml.
-_FALLBACK_VERSION = "0.2.5"
+_FALLBACK_VERSION = "0.3.0"
 
 
 def _detect_version() -> str:
