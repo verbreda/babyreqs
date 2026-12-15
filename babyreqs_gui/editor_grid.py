@@ -6,7 +6,7 @@ import re
 
 import wx
 
-from babyreqs_core import STATUS_CHOICES, Status
+from babyreqs_core import STATUS_CHOICES, Status, filters_hiding_row
 
 from .constants import HIERARCHY_FILTERS
 
@@ -120,37 +120,25 @@ class EditorGridMixin:
     def _ensure_row_visible(self, data_idx: int) -> bool:
         """Clear only the filters that hide ``data_idx``; keep the rest intact."""
 
-        if not 0 <= data_idx < len(self.rows):
-            return False
-        if data_idx in self._filtered_indices_for_controls():
+        adjustment = filters_hiding_row(
+            self.table_model,
+            data_idx,
+            status_visible=self.status_visible,
+            hierarchy_visible=self.hierarchy_visible,
+            search_term=self.txt_search.GetValue(),
+            filter_column=self.choice_filter_col.GetStringSelection(),
+        )
+        if not adjustment.needed:
             return True
 
-        row = self.rows[data_idx]
-        if not self._is_row_status_visible(row):
-            status = self._status_key(row)
-            self.status_visible[status] = True
-            button = self.status_toggle_buttons.get(status)
+        if adjustment.status is not None:
+            self.status_visible[adjustment.status] = True
+            button = self.status_toggle_buttons.get(adjustment.status)
             if button is not None and not button.GetValue():
                 button.SetValue(True)
-
-        show_roots = self.hierarchy_visible.get("Roots", False)
-        show_leaves = self.hierarchy_visible.get("Leaves", False)
-        is_root = not self.table_model.parents_of(row.id)
-        is_leaf = not self.table_model.children_of(row.id)
-        blocked_by_hierarchy = (show_roots or show_leaves) and not (
-            (show_roots and is_root) or (show_leaves and is_leaf)
-        )
-        no_hierarchy = {name: False for name in self.hierarchy_visible}
-        all_status = {status: True for status in self.status_visible}
-        blocked_by_search = bool(self.txt_search.GetValue().strip()) and (
-            data_idx not in self._filtered_indices_for_controls(
-                status_visible=all_status, hierarchy_visible=no_hierarchy
-            )
-        )
-
-        if blocked_by_hierarchy:
+        if adjustment.hierarchy:
             self._clear_hierarchy_filters(refresh=False)
-        if blocked_by_search:
+        if adjustment.search:
             self._filter_timer.Stop()
             self.txt_search.ChangeValue("")
 

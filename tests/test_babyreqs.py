@@ -14,15 +14,13 @@ from unittest.mock import patch
 
 import yaml
 
-from babyreqs_gui.editor_grid import EditorGridMixin
-from babyreqs_gui.models import RequirementTableModel
-
 from babyreqs_core import (
     DEFAULT_TITLE_METADATA,
     DEMO_SAMPLE_TITLE,
     CommitResult,
     Requirement,
     RequirementSet,
+    RequirementTableModel,
     RequirementWriteTransaction,
     Status,
     _build_requirements_pdf,
@@ -31,6 +29,7 @@ from babyreqs_core import (
     _load_requirement_rows,
     _validate_rows,
     _PdfDocument,
+    filters_hiding_row,
     load_png,
     load_title_metadata,
     markdown,
@@ -681,13 +680,6 @@ class _FakeTimer:
 class _FilterHarness:
     """Minimal stand-in for the wx editor used to exercise filter helpers."""
 
-    _filtered_indices_for_controls = EditorGridMixin._filtered_indices_for_controls
-    _ensure_row_visible = EditorGridMixin._ensure_row_visible
-    _is_row_status_visible = EditorGridMixin._is_row_status_visible
-    _status_key = EditorGridMixin._status_key
-    _clear_hierarchy_filters = EditorGridMixin._clear_hierarchy_filters
-    _set_hierarchy_visible = EditorGridMixin._set_hierarchy_visible
-
     def __init__(self, rows, parent_links=()):
         document = RequirementSet(requirements=rows, parent_links=set(parent_links))
         self.rows = document.requirements
@@ -695,20 +687,51 @@ class _FilterHarness:
         self.display_columns = self.table_model.display_columns
         self.status_visible = {status.value: True for status in Status}
         self.hierarchy_visible = {"Roots": False, "Leaves": False}
-        self.status_toggle_buttons: dict = {}
-        self.hierarchy_toggle_buttons: dict = {}
         self.txt_search = _FakeChoice()
         self.choice_filter_col = _FakeChoice("All Columns")
-        self.sort_col_idx = None
-        self.sort_ascending = True
         self._filter_timer = _FakeTimer()
         self.filtered_indices: list[int] = []
         self.refresh_count = 0
         self._refresh_grid_view()
 
+    def _filtered_indices_for_controls(self) -> list[int]:
+        return self.table_model.visible_indices(
+            status_visible=self.status_visible,
+            hierarchy_visible=self.hierarchy_visible,
+            search_term=self.txt_search.GetValue(),
+            filter_column=self.choice_filter_col.GetStringSelection(),
+        )
+
     def _refresh_grid_view(self) -> None:
         self.refresh_count += 1
         self.filtered_indices = self._filtered_indices_for_controls()
+
+    def _clear_hierarchy_filters(self, refresh: bool = True) -> None:
+        for name in self.hierarchy_visible:
+            self.hierarchy_visible[name] = False
+
+    def _ensure_row_visible(self, data_idx: int) -> bool:
+        adjustment = filters_hiding_row(
+            self.table_model,
+            data_idx,
+            status_visible=self.status_visible,
+            hierarchy_visible=self.hierarchy_visible,
+            search_term=self.txt_search.GetValue(),
+            filter_column=self.choice_filter_col.GetStringSelection(),
+        )
+        if not adjustment.needed:
+            return True
+
+        if adjustment.status is not None:
+            self.status_visible[adjustment.status] = True
+        if adjustment.hierarchy:
+            self._clear_hierarchy_filters()
+        if adjustment.search:
+            self._filter_timer.Stop()
+            self.txt_search.ChangeValue("")
+
+        self._refresh_grid_view()
+        return data_idx in self.filtered_indices
 
 
 class FilterEditTests(unittest.TestCase):

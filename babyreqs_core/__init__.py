@@ -68,6 +68,7 @@ from .markdown_model import (
     TextToken,
 )
 from .model import Requirement, RequirementSet, as_requirement
+from .table_model import FilterAdjustment, RequirementTableModel, filters_hiding_row
 from .pdf import (
     PDF_MARGIN,
     PDF_PAGE_HEIGHT,
